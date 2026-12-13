@@ -69,10 +69,12 @@ class TelemetryFusion(
     private var refLongAccT: Long = 0
     private var prevBearingFix: GpsFix? = null
     private var bearingRateRadS: Double? = null
+    private var bearingRateT = 0L
 
     private var lastObd: ObdReading? = null
     private var prevObdSpeed: ObdReading? = null
     private var obdLongAcc: Double? = null
+    private var obdLongAccT = 0L
 
     private var speedLimitKmh: Int? = null
 
@@ -165,6 +167,8 @@ class TelemetryFusion(
     fun onGps(fix: GpsFix) {
         if (fix.accuracyM > config.maxGpsAccuracyM) {
             lastFix = fix // keep position for map, but don't use it for derivatives
+            // An inaccurate fix breaks the chain: the next turn rate must come from two good fixes.
+            bearingRateRadS = null; prevBearingFix = null
             return
         }
         val prev = prevFixForDerivative
@@ -185,7 +189,8 @@ class TelemetryFusion(
             val dt = (fix.tMs - pb.tMs) / 1000.0
             if (dt in 0.4..3.0) {
                 bearingRateRadS = Math.toRadians(Geo.angleDiffDeg(pb.bearingDeg.toDouble(), fix.bearingDeg.toDouble())) / dt
-            }
+                bearingRateT = fix.tMs
+            } else bearingRateRadS = null
         } else {
             bearingRateRadS = null
         }
@@ -212,7 +217,8 @@ class TelemetryFusion(
         if (o.speedKmh != null) {
             if (prev?.speedKmh != null) {
                 val dt = (o.tMs - prev.tMs) / 1000.0
-                if (dt in 0.2..3.0) obdLongAcc = (o.speedKmh - prev.speedKmh) / 3.6 / dt
+                if (dt in 0.2..3.0) { obdLongAcc = (o.speedKmh - prev.speedKmh) / 3.6 / dt; obdLongAccT = o.tMs }
+                else obdLongAcc = null
             }
             prevObdSpeed = o
         }
@@ -249,7 +255,9 @@ class TelemetryFusion(
             longAcc = longLp.update(nowMs, vehicleAcc.x)
             accelSource = AccelSource.IMU_CALIBRATED
         } else {
-            val ref = if (speedSource == SpeedSource.OBD) obdLongAcc else refLongAcc?.takeIf { nowMs - refLongAccT <= config.gpsStaleMs }
+            // A derivative is only as fresh as the two readings it came from: never hold an old value.
+            val ref = if (speedSource == SpeedSource.OBD) obdLongAcc?.takeIf { nowMs - obdLongAccT <= config.obdStaleMs + 1_000 }
+            else refLongAcc?.takeIf { nowMs - refLongAccT <= config.gpsStaleMs }
             if (ref != null) {
                 longAcc = longLp.update(nowMs, ref)
                 accelSource = AccelSource.SPEED_DERIVED
@@ -262,7 +270,7 @@ class TelemetryFusion(
             latAcc = latLp.update(nowMs, speed * yawRaw)
         } else if (vehicleAcc != null) {
             latAcc = latLp.update(nowMs, vehicleAcc.y)
-        } else if (speed != null && bearingRateRadS != null) {
+        } else if (speed != null && bearingRateRadS != null && nowMs - bearingRateT <= config.gpsStaleMs) {
             // Bearing grows clockwise; vehicle "left" is counter-clockwise, hence the minus sign.
             latAcc = latLp.update(nowMs, -speed * bearingRateRadS!!)
         }

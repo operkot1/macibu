@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.TipsAndUpdates
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -73,7 +74,9 @@ import lv.macibu.telemetry.core.model.DrivingEvent
 import lv.macibu.telemetry.core.model.ReviewStatus
 import lv.macibu.telemetry.core.model.Severity
 import lv.macibu.telemetry.data.repo.LessonDetails
+import lv.macibu.telemetry.report.OsmTileSource
 import lv.macibu.telemetry.report.PdfExporter
+import lv.macibu.telemetry.report.RawCsvExporter
 import lv.macibu.telemetry.ui.components.BigButton
 import lv.macibu.telemetry.ui.components.Card
 import lv.macibu.telemetry.ui.components.ChartMarker
@@ -139,12 +142,27 @@ fun ReportScreen(container: AppContainer, lessonId: String, onBack: () -> Unit, 
         ) {
             if (d != null) {
                 SecondaryButton("Progress", icon = Icons.AutoMirrored.Outlined.ShowChart) { onProgress(d.lesson.studentId) }
-                if (canExport) SecondaryButton("PDF", icon = Icons.Outlined.PictureAsPdf) {
-                    scope.launch {
-                        val f = withContext(Dispatchers.IO) { PdfExporter(ctx).export(d) }
-                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
-                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF report"))
+                if (canExport) {
+                    var exporting by remember { mutableStateOf(false) }
+                    fun share(make: (android.content.Context) -> java.io.File, mime: String, title: String) {
+                        if (exporting) return
+                        exporting = true
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { make(ctx) } }
+                                .onSuccess { f ->
+                                    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime)
+                                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), title))
+                                }
+                                .onFailure { error = "Export failed: ${it.message}" }
+                            exporting = false
+                        }
+                    }
+                    SecondaryButton(if (exporting) "Preparing…" else "PDF", icon = Icons.Outlined.PictureAsPdf, enabled = !exporting) {
+                        share({ c -> OsmTileSource(c).let { t -> try { PdfExporter(c, t).export(d) } finally { t.close() } } }, "application/pdf", "PDF report")
+                    }
+                    if (d.hasRawData) SecondaryButton("Raw CSV", icon = Icons.Outlined.TableChart, enabled = !exporting) {
+                        share({ c -> RawCsvExporter(c).export(d) }, "text/csv", "Raw lesson data")
                     }
                 }
             }
