@@ -36,6 +36,7 @@ import lv.macibu.telemetry.core.demo.RawGps
 import lv.macibu.telemetry.core.demo.RawImu
 import lv.macibu.telemetry.core.demo.RawLimit
 import lv.macibu.telemetry.core.demo.RawObd
+import lv.macibu.telemetry.core.live.LiveTelemetry
 import lv.macibu.telemetry.core.model.GpsFix
 import lv.macibu.telemetry.core.model.ImuReading
 import lv.macibu.telemetry.core.model.ObdReading
@@ -69,6 +70,10 @@ class RecordingService : Service() {
     private var lesson: LessonEntity? = null
     @Volatile private var wallOffsetMs = 0L
     @Volatile private var satellites: Int? = null
+    /** Owned by the pipeline thread. */
+    private var live = LiveTelemetry()
+    private var previewJob: Job? = null
+    private var lastPreviewAt = 0L
 
     private val container get() = (application as TelemetryApp).container
 
@@ -143,9 +148,17 @@ class RecordingService : Service() {
             scope.launch { container.db.calibrations().put(CalibrationEntity(calKey, AppJson.encodeToString(MountCalibration.serializer(), cal), System.currentTimeMillis())) }
         }
         val obdAddress = container.settings.obdAddress
+        // After a crash/restart the dashboard continues from what is already stored, not from zero.
+        live = LiveTelemetry().apply { if (recoveredGapS != null) seed(container.lessons.storedSamples(l.id)) }
+        lastPreviewAt = 0L
         LiveBus.state.value = LiveState(
             status = RecStatus.RECORDING, lessonId = l.id, isDemo = l.isDemo, startedAtMs = l.startMs,
             obdConfigured = !l.isDemo && obdAddress != null, recoveredGapS = recoveredGapS,
+            studentName = container.users.byId(l.studentId)?.displayName,
+            instructorName = container.users.byId(l.instructorId)?.displayName,
+            carPlate = l.carId?.let { container.db.cars().byId(it)?.plate },
+            hasAccelerometer = l.isDemo || caps.hasAccelerometer,
+            hasGyroscope = l.isDemo || caps.hasGyroscope,
         )
         if (l.isDemo) {
             pipelineJob = scope.launch(pipelineDispatcher) { runDemo(fusion) }
@@ -168,7 +181,6 @@ class RecordingService : Service() {
         val buffer = ArrayList<TelemetrySample>()
         var nextTick = SystemClock.elapsedRealtime() + TICK_MS
         var lastFlush = SystemClock.elapsedRealtime()
-        val stats = LiveAccumulator()
         try { while (currentCoroutineContext().isActive) {
             // Drain all pending readings, then wait for the next tick.
             while (true) {
@@ -179,10 +191,10 @@ class RecordingService : Service() {
             if (now >= nextTick) {
                 val s = fusion.tick(toEpoch(nextTick))
                 buffer += s
-                stats.add(s)
+                live.add(s)
                 nextTick += TICK_MS
                 if (now - nextTick > 2_000) nextTick = now + TICK_MS // device slept: don't emit a burst
-                publish(fusion, s, stats)
+                publish(fusion, s)
             }
             if (now - lastFlush >= FLUSH_MS && buffer.isNotEmpty()) {
                 flush(buffer); lastFlush = now
@@ -196,7 +208,6 @@ class RecordingService : Service() {
         val startWall = System.currentTimeMillis()
         val trip = DemoTripGenerator(startMs = startWall).generate()
         val buffer = ArrayList<TelemetrySample>()
-        val stats = LiveAccumulator()
         var nextTick = trip.startMs + TICK_MS
         var lastFlush = System.currentTimeMillis()
         val speed = container.demoSpeedFactor.coerceAtLeast(1)
@@ -206,14 +217,14 @@ class RecordingService : Service() {
                 val wait = startWall + (nextTick - trip.startMs) / speed - System.currentTimeMillis()
                 if (wait > 0) delay(wait)
                 val s = fusion.tick(nextTick)
-                buffer += s; stats.add(s)
-                publish(fusion, s, stats)
+                buffer += s; live.add(s)
+                publish(fusion, s)
                 nextTick += TICK_MS
                 if (System.currentTimeMillis() - lastFlush >= FLUSH_MS) { flush(buffer); lastFlush = System.currentTimeMillis() }
             }
             when (e) {
                 is RawImu -> fusion.onImu(e.r)
-                is RawGps -> fusion.onGps(e.f)
+                is RawGps -> { fusion.onGps(e.f); live.onGpsFix(e.f.tMs) }
                 is RawObd -> fusion.onObd(e.o)
                 is RawLimit -> fusion.setSpeedLimit(e.kmh)
             }
@@ -224,7 +235,7 @@ class RecordingService : Service() {
     private fun handleInput(fusion: TelemetryFusion, r: Any) {
         when (r) {
             is ImuReading -> fusion.onImu(r.copy(tMs = toEpoch(r.tMs)))
-            is GpsFix -> fusion.onGps(r.copy(tMs = toEpoch(r.tMs)))
+            is GpsFix -> { val f = r.copy(tMs = toEpoch(r.tMs)); fusion.onGps(f); live.onGpsFix(f.tMs) }
             is ObdReading -> fusion.onObd(r.copy(tMs = toEpoch(r.tMs)))
             is LimitCmd -> fusion.setSpeedLimit(r.kmh)
             is RecalibrateCmd -> { fusion.resetCalibration(); fusion.requestManualGravityCalibration() }
@@ -239,16 +250,20 @@ class RecordingService : Service() {
         withContext(NonCancellable + Dispatchers.IO) { container.lessons.appendSamples(l.id, copy) }
     }
 
-    private fun publish(fusion: TelemetryFusion, s: TelemetrySample, acc: LiveAccumulator) {
+    private fun publish(fusion: TelemetryFusion, s: TelemetrySample) {
+        if (s.lat != null) lastFixT = s.tMs
         val st = LiveBus.state.value
+        val snap = live.snapshot()
+        maybeRefreshPreview(s.tMs)
         LiveBus.state.value = st.copy(
             elapsedS = (s.tMs - st.startedAtMs) / 1000,
-            distanceM = acc.distanceM,
+            distanceM = snap.distanceM,
+            live = snap,
             speedKmh = s.speedMps?.times(3.6f),
             rpm = s.rpm,
             longAcc = s.longAccMps2,
             latAcc = s.latAccMps2,
-            gpsFixAgeS = acc.lastFixT?.let { (s.tMs - it) / 1000 },
+            gpsFixAgeS = lastFixT?.let { (s.tMs - it) / 1000 },
             gpsAccuracyM = s.gpsAccuracyM,
             satellitesUsed = satellites,
             obd = obd?.state?.value ?: st.obd,
@@ -256,13 +271,32 @@ class RecordingService : Service() {
             gravityProgress = fusion.gravityProgress,
             forwardSamples = fusion.forwardSamples,
             speedLimitKmh = s.speedLimitKmh,
-            samplesWritten = acc.count,
+            samplesWritten = live.sampleCount.toLong(),
         )
+    }
+
+    private var lastFixT: Long? = null
+
+    /**
+     * Preliminary analysis every [PREVIEW_MS] of lesson time, on a background thread with a copy of the
+     * samples, so the 5 Hz pipeline is never blocked. Same analyzer as the final report.
+     */
+    private fun maybeRefreshPreview(nowMs: Long) {
+        if (nowMs - lastPreviewAt < PREVIEW_MS || previewJob?.isActive == true) return
+        lastPreviewAt = nowMs
+        val copy = live.copySamples()
+        val lessonId = lesson?.id
+        previewJob = scope.launch {
+            val p = runCatching { LiveTelemetry.preview(copy, nowMs) }.getOrNull() ?: return@launch
+            val st = LiveBus.state.value
+            if (st.lessonId == lessonId && st.status == RecStatus.RECORDING) LiveBus.state.value = st.copy(preview = p)
+        }
     }
 
     private suspend fun finish() {
         val l = lesson ?: run { stopSelfClean(); return }
         LiveBus.state.value = LiveBus.state.value.copy(status = RecStatus.FINISHING)
+        previewJob?.cancel()
         pipelineJob?.cancel()
         pipelineJob?.join()
         stopSources()
@@ -296,22 +330,6 @@ class RecordingService : Service() {
     private data class LimitCmd(val kmh: Int?)
     private object RecalibrateCmd
 
-    private class LiveAccumulator {
-        var distanceM = 0.0
-        var count = 0L
-        var lastFixT: Long? = null
-        private var last: TelemetrySample? = null
-        fun add(s: TelemetrySample) {
-            if (s.lat != null) lastFixT = s.tMs
-            val p = last
-            val v0 = p?.speedMps
-            val v1 = s.speedMps
-            if (p != null && v0 != null && v1 != null && s.tMs - p.tMs in 1..2_000) distanceM += (v0 + v1) / 2.0 * (s.tMs - p.tMs) / 1000.0
-            last = s
-            count++
-        }
-    }
-
     companion object {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
@@ -328,6 +346,7 @@ class RecordingService : Service() {
         private const val TICK_MS = 200L
         private const val FLUSH_MS = 1_000L
         private const val RESUME_WINDOW_MS = 30 * 60 * 1000L
+        private const val PREVIEW_MS = 15_000L
 
         fun start(ctx: Context, studentId: String, instructorId: String, carId: String?, demo: Boolean) =
             ContextCompat.startForegroundService(ctx, Intent(ctx, RecordingService::class.java).setAction(ACTION_START)

@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import lv.macibu.telemetry.core.analysis.LessonComparator
 import lv.macibu.telemetry.core.analysis.TripAnalyzer
 import lv.macibu.telemetry.core.demo.DemoPipeline
 import lv.macibu.telemetry.core.demo.DemoTripGenerator
+import lv.macibu.telemetry.core.live.LiveTelemetry
 import lv.macibu.telemetry.core.obd.ObdState
 import lv.macibu.telemetry.core.signal.CalibrationPhase
 import lv.macibu.telemetry.data.db.LessonEntity
@@ -49,22 +52,59 @@ class ScreenshotTest {
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun driveDashboard() {
-        LiveBus.state.value = LiveState(
-            status = RecStatus.RECORDING, lessonId = "x", isDemo = true, startedAtMs = 0, elapsedS = 1_234, distanceM = 8_420.0,
-            speedKmh = 47f, rpm = 2150, longAcc = -2.8f, latAcc = 1.1f, gpsFixAgeS = 0, gpsAccuracyM = 4f, satellitesUsed = 11,
-            obd = ObdState.READY, obdConfigured = true, calibration = CalibrationPhase.COMPLETE, speedLimitKmh = 50,
+    /** Live state built from a real demo drive through the same core code the service uses. */
+    private fun liveState(gpsOnly: Boolean): LiveState {
+        val trip = DemoTripGenerator(withObd = !gpsOnly, withGyro = !gpsOnly).generate()
+        val all = DemoPipeline.run(trip, hasGyro = !gpsOnly, hasAccelerometer = !gpsOnly).samples
+        // Moment: a braking phase in the middle of the drive.
+        val cut = all.indices.filter { it > all.size / 3 }.first { (all[it].longAccMps2 ?: 0f) < -2.5f } + 2
+        val samples = all.take(cut)
+        val live = LiveTelemetry()
+        samples.forEach { s -> live.add(s); if (s.lat != null) live.onGpsFix(s.tMs) }
+        // GPS fixes arrive at 1 Hz in the demo, not with every 5 Hz sample.
+        val fixes = LiveTelemetry().also { t -> samples.filter { it.tMs % 1000 == 0L }.forEach { t.onGpsFix(it.tMs) } }
+        val snap = live.snapshot().let { it.copy(quality = it.quality.copy(gpsHz = fixes.snapshot().quality.gpsHz)) }
+        val last = samples.last()
+        return LiveState(
+            status = RecStatus.RECORDING, lessonId = "x", isDemo = !gpsOnly, startedAtMs = samples.first().tMs,
+            elapsedS = (last.tMs - samples.first().tMs) / 1000, distanceM = snap.distanceM,
+            speedKmh = last.speedMps?.times(3.6f), rpm = last.rpm, longAcc = last.longAccMps2, latAcc = last.latAccMps2,
+            gpsFixAgeS = 0, gpsAccuracyM = last.gpsAccuracyM, satellitesUsed = 9,
+            obd = if (gpsOnly) ObdState.DISCONNECTED else ObdState.READY, obdConfigured = !gpsOnly,
+            calibration = if (gpsOnly) CalibrationPhase.NO_ACCELEROMETER else CalibrationPhase.COMPLETE, speedLimitKmh = 50,
+            live = snap, preview = LiveTelemetry.preview(samples, last.tMs),
+            studentName = "Анна Берзиня", instructorName = "Иван Петров", carPlate = "AB-1234",
+            hasAccelerometer = !gpsOnly, hasGyroscope = !gpsOnly,
         )
+    }
+
+    private fun dashboard(name: String, gpsOnly: Boolean, tab: String? = null) {
+        LiveBus.state.value = liveState(gpsOnly)
         compose.setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg)) {
-                    lv.macibu.telemetry.ui.screens.DriveScreen(container = null) {}
+                    lv.macibu.telemetry.ui.screens.DriveScreen(container = null, showMap = false) {}
                 }
             }
         }
+        tab?.let { compose.onNodeWithText(it).performClick() }
         compose.waitForIdle()
-        save("01-drive")
+        compose.mainClock.advanceTimeBy(500)
+        save(name)
     }
+
+    @Test fun driveDashboard() = dashboard("01-drive", gpsOnly = false)
+    @Test fun driveDashboardScore() = dashboard("01b-drive-score", gpsOnly = false, tab = "Оценка")
+    @Test fun driveDashboardEvents() = dashboard("01c-drive-events", gpsOnly = false, tab = "События")
+    @Test fun driveDashboardChart() = dashboard("01d-drive-chart", gpsOnly = false, tab = "График")
+
+    /** Typical 9–10" head unit: 1024×600. */
+    @Test @Config(qualifiers = "w1024dp-h600dp-land-mdpi")
+    fun driveDashboard1024() = dashboard("01e-drive-1024x600", gpsOnly = false, tab = "Оценка")
+
+    /** The tested head unit (Unisoc UMS512): no accelerometer, no gyroscope, no OBD2. 1280×720 @ 1.5 = 853×480 dp. */
+    @Test @Config(qualifiers = "w853dp-h480dp-land-hdpi")
+    fun driveDashboardGpsOnlySmall() = dashboard("01f-drive-gps-only-853x480", gpsOnly = true, tab = "Оценка")
 
     @Test @Config(qualifiers = "w1280dp-h3000dp-mdpi")
     fun report() {

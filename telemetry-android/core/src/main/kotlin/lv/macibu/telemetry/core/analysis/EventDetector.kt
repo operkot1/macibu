@@ -21,6 +21,11 @@ data class Exposure(
     val medianCruiseCv: Float?,
     val lateralJerkRms: Float?,
     val zeroTo50S: List<Float>,
+    /**
+     * Share of moving time (0..1) where lateral motion came from a gyroscope or a calibrated accelerometer.
+     * GPS course alone (about 1 Hz) is too coarse to see lane changes.
+     */
+    val lateralSensorShare: Float = 0f,
 )
 
 data class DetectionResult(val events: List<DrivingEvent>, val exposure: Exposure)
@@ -60,8 +65,15 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             medianCruiseCv = cruise.sorted().let { if (it.isEmpty()) null else it[it.size / 2] },
             lateralJerkRms = lateralJerkRms(samples),
             zeroTo50S = zeroTo50(samples),
+            lateralSensorShare = lateralSensorShare(samples),
         )
         return DetectionResult(events.sortedBy { it.startMs }, exposure)
+    }
+
+    private fun lateralSensorShare(samples: List<TelemetrySample>): Float {
+        val moving = samples.filter { (it.speedMps ?: 0f) > 3f }
+        if (moving.isEmpty()) return 0f
+        return moving.count { it.latAccMps2 != null && (it.yawRateRadS != null || it.accelSource == AccelSource.IMU_CALIBRATED) } / moving.size.toFloat()
     }
 
     private fun emptyExposure() = Exposure(0, 0, 0, 0, 0, 0, 0, null, null, emptyList())

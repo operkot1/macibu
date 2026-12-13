@@ -250,5 +250,7 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
 
     suspend fun lastSampleT(lessonId: String) = db.samples().lastT(lessonId)
 
+    suspend fun storedSamples(lessonId: String) = withContext(Dispatchers.IO) { db.samples().forLesson(lessonId).map { it.toModel() } }
+
     suspend fun deleteDemo() = withContext(Dispatchers.IO) { db.samples().deleteDemo(); db.lessons().deleteDemo() }
 }

@@ -13,12 +13,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object C {
-    val Bg = Color(0xFF0B0F14)
-    val Surface = Color(0xFF131A22)
-    val Surface2 = Color(0xFF1B2430)
-    val Line = Color(0xFF2A3544)
-    val Text = Color(0xFFE8EEF5)
-    val Muted = Color(0xFF8A97A8)
+    // Graphite (neutral, not blue-tinted) for a dashboard look; high-contrast text.
+    val Bg = Color(0xFF0D0E10)
+    val Surface = Color(0xFF17191C)
+    val Surface2 = Color(0xFF23262B)
+    val Line = Color(0xFF353A41)
+    val Text = Color(0xFFF2F4F7)
+    val Muted = Color(0xFF9EA6B0)
     val Accent = Color(0xFF2EE6A6)
     val Blue = Color(0xFF4DA3FF)
     val Warn = Color(0xFFFFB020)

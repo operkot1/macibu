@@ -85,7 +85,12 @@ class Scorer(private val cfg: AnalysisConfig = AnalysisConfig()) {
             }
             ScoreCategory.CORNERING -> if (x.turns < cfg.minTurns) "Слишком мало поворотов (${x.turns}) или нет гироскопа/GPS-курса" else null
             ScoreCategory.STABILITY -> if (x.movingS < cfg.minMovingForStabilityS) "Слишком мало времени в движении" else null
-            ScoreCategory.MANEUVERS -> if (x.lateralJerkRms == null && x.laneChanges == 0) "Нет данных о боковом движении" else null
+            ScoreCategory.MANEUVERS -> when {
+                // Without a gyroscope/accelerometer lane changes are invisible: a "100" here would be invented.
+                x.lateralSensorShare < 0.5f -> "Перестроения не определяются без гироскопа или акселерометра (по GPS-курсу их не видно)"
+                x.lateralJerkRms == null && x.laneChanges == 0 -> "Нет данных о боковом движении"
+                else -> null
+            }
             ScoreCategory.SPEED_COMPLIANCE -> if (x.limitKnownMovingS < cfg.minLimitKnownMovingS)
                 "Инструктор не задавал ограничение скорости — скоростной режим не оценивается (данные не выдумываются)" else null
         }

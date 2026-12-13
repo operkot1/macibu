@@ -8,12 +8,13 @@ import lv.macibu.telemetry.core.signal.TelemetryFusion
 object DemoPipeline {
     data class Result(val samples: List<TelemetrySample>, val calibration: MountCalibration?)
 
-    fun run(trip: DemoTrip, hasGyro: Boolean = true, initial: MountCalibration? = null, tickMs: Long = 200): Result {
-        val fusion = TelemetryFusion(initial, hasAccelerometer = true, hasGyroscope = hasGyro)
+    /** [hasAccelerometer] = false reproduces head units without any motion sensors (GPS only). */
+    fun run(trip: DemoTrip, hasGyro: Boolean = true, initial: MountCalibration? = null, tickMs: Long = 200, hasAccelerometer: Boolean = true): Result {
+        val fusion = TelemetryFusion(initial, hasAccelerometer = hasAccelerometer, hasGyroscope = hasGyro && hasAccelerometer)
         val samples = ArrayList<TelemetrySample>()
         DemoReplayer.replay(
             trip, tickMs,
-            onImu = fusion::onImu, onGps = fusion::onGps, onObd = fusion::onObd,
+            onImu = { if (hasAccelerometer) fusion.onImu(it) }, onGps = fusion::onGps, onObd = fusion::onObd,
             onLimit = fusion::setSpeedLimit, onTick = { samples += fusion.tick(it) },
         )
         return Result(samples, fusion.calibration)
