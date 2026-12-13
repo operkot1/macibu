@@ -1,17 +1,30 @@
 package lv.macibu.telemetry.ui.components
 
-import android.graphics.Color as AColor
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import lv.macibu.telemetry.ui.theme.C
 import androidx.compose.ui.viewinterop.AndroidView
 import lv.macibu.telemetry.core.model.DrivingEvent
 import lv.macibu.telemetry.core.model.Severity
@@ -53,12 +66,18 @@ fun RouteMap(
     // Route thinned to points >= 5 m apart: an hour at 5 Hz is ~18k fixes, far more than a map line needs.
     val pts = remember(samples) { decimate(samples, 5.0) }
     // Route line and event markers are built once per data set, not on every cursor move.
-    val staticOverlays = remember(pts, events) {
+    // Colours come from the theme tokens (dark/light); the overlay set is rebuilt if they change.
+    val routeC = C.Accent.toArgb(); val reviewC = C.Demo.toArgb(); val highC = C.Danger.toArgb(); val lowC = C.Warn.toArgb()
+    val cursorC = C.Text.toArgb()
+    val staticOverlays = remember(pts, events, routeC, reviewC, highC, lowC) {
         buildList<Overlay> {
             if (pts.size >= 2) add(Polyline(map).apply {
                 setPoints(pts)
-                outlinePaint.color = AColor.rgb(77, 163, 255)
-                outlinePaint.strokeWidth = 8f
+                outlinePaint.color = routeC
+                outlinePaint.strokeWidth = 7f
+                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                outlinePaint.isAntiAlias = true
             })
             events.filter { it.lat != null && it.lon != null }.forEachIndexed { i, e ->
                 add(Marker(map).apply {
@@ -66,13 +85,15 @@ fun RouteMap(
                     title = "${i + 1}. ${e.type.title}"
                     snippet = e.description
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon?.setTint(
-                        when {
-                            e.needsReview -> AColor.rgb(181, 124, 255)
-                            e.severity >= Severity.HIGH -> AColor.rgb(255, 77, 94)
-                            else -> AColor.rgb(255, 176, 32)
-                        },
-                    )
+                    icon = icon?.mutate()?.apply {
+                        setTint(
+                            when {
+                                e.needsReview -> reviewC
+                                e.severity >= Severity.HIGH -> highC
+                                else -> lowC
+                            },
+                        )
+                    }
                     setOnMarkerClickListener { mk, _ -> onClick(e); mk.showInfoWindow(); true }
                 })
             }
@@ -81,12 +102,12 @@ fun RouteMap(
     val cursorMarker = remember {
         Marker(map).apply {
             title = "Selected moment"
-            icon = icon?.mutate()?.apply { setTint(AColor.WHITE) }
+            icon = icon?.mutate()
         }
     }
     AndroidView(
         factory = { map },
-        modifier = modifier.fillMaxWidth().height(height),
+        modifier = modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(14.dp)),
         update = { m ->
             if (m.getTag(R_TAG_OVERLAYS) !== staticOverlays) {
                 m.setTag(R_TAG_OVERLAYS, staticOverlays)
@@ -96,6 +117,7 @@ fun RouteMap(
             // Only the cursor marker moves when the selected moment changes.
             val c = cursor?.takeIf { it.lat != null && it.lon != null }
             if (c != null) {
+                cursorMarker.icon?.setTint(cursorC)
                 cursorMarker.position = GeoPoint(c.lat!!, c.lon!!)
                 if (cursorMarker !in m.overlays) m.overlays.add(cursorMarker)
             } else m.overlays.remove(cursorMarker)
@@ -106,6 +128,28 @@ fun RouteMap(
             m.invalidate()
         },
     )
+}
+
+/** Quiet legend for [RouteMap]: route line, severe / minor events, awaiting review, selected moment. */
+@Composable
+fun RouteLegend(modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        LegendItem("Route") { Box(Modifier.size(width = 14.dp, height = 3.dp).background(C.Accent, CircleShape)) }
+        LegendItem("Severe") { LegendDot(C.Danger) }
+        LegendItem("Minor") { LegendDot(C.Warn) }
+        LegendItem("Review") { LegendDot(C.Demo) }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color) = Box(Modifier.size(8.dp).background(color, CircleShape))
+
+@Composable
+private fun LegendItem(label: String, swatch: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        swatch()
+        Text(label, color = C.Muted, fontSize = 12.sp)
+    }
 }
 
 /** Key for remembering which overlay set is installed on the MapView (any unique id resource works). */

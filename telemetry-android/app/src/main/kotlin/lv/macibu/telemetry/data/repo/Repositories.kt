@@ -223,6 +223,13 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         if (!AccessPolicy.canViewLesson(s.role, s.userId, l.studentId, l.instructorId, assigned)) throw AccessDenied("No access to this lesson")
     }
 
+    /** Lesson row and stored report only: no samples, so the post-drive summary opens instantly. */
+    suspend fun summary(id: String): Pair<LessonEntity, TripReport?>? = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(id) ?: return@withContext null
+        checkCanView(l)
+        l to l.reportJson?.let { AppJson.decodeFromString<TripReport>(it) }
+    }
+
     suspend fun details(id: String): LessonDetails? = withContext(Dispatchers.IO) {
         val l = db.lessons().byId(id) ?: return@withContext null
         checkCanView(l)

@@ -40,6 +40,11 @@ class Settings(context: Context) {
         get() = p.getInt("raw_retention_days", DEFAULT_RAW_RETENTION_DAYS)
         set(v) = p.edit().putInt("raw_retention_days", v).apply()
 
+    /** Light theme (dark is the default: the app is used in a car). */
+    var lightTheme: Boolean
+        get() = p.getBoolean("light_theme", false)
+        set(v) = p.edit().putBoolean("light_theme", v).apply()
+
     /** Local login lockout, persisted so restarting the app does not reset it. */
     var failedLogins: Int
         get() = p.getInt("failed_logins", 0)

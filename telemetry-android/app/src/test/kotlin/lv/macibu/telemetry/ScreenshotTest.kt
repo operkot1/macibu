@@ -51,12 +51,12 @@ class ScreenshotTest {
     }
 
     /** Live state built from a real demo drive through the same core code the service uses. */
-    private fun liveState(gpsOnly: Boolean): LiveState {
+    private fun liveState(gpsOnly: Boolean, early: Boolean = false): LiveState {
         val trip = DemoTripGenerator(withObd = !gpsOnly, withGyro = !gpsOnly).generate()
         val all = DemoPipeline.run(trip, hasGyro = !gpsOnly, hasAccelerometer = !gpsOnly).samples
         // Moment: a braking phase in the middle of the drive.
         val cut = all.indices.filter { it > all.size / 3 }.first { (all[it].longAccMps2 ?: 0f) < -2.5f } + 2
-        val samples = all.take(cut)
+        val samples = if (early) all.take(all.indices.first { (all[it].speedMps ?: 0f) > 8f }) else all.take(cut)
         val live = LiveTelemetry()
         samples.forEach { s -> live.add(s); if (s.lat != null) live.onGpsFix(s.tMs) }
         // GPS fixes arrive at 1 Hz in the demo, not with every 5 Hz sample.
@@ -76,8 +76,9 @@ class ScreenshotTest {
         )
     }
 
-    private fun dashboard(name: String, gpsOnly: Boolean) {
-        LiveBus.state.value = liveState(gpsOnly)
+    private fun dashboard(name: String, gpsOnly: Boolean, early: Boolean = false, light: Boolean = false) {
+        LiveBus.state.value = liveState(gpsOnly, early)
+        lv.macibu.telemetry.ui.theme.ThemeState.light = light
         compose.setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg)) {
@@ -88,7 +89,13 @@ class ScreenshotTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(500)
         save(name)
+        lv.macibu.telemetry.ui.theme.ThemeState.light = false
     }
+
+    /** Start of the drive: no harsh maneuvers yet (empty state). */
+    @Test fun driveEmpty() = dashboard("01b-drive-no-events", gpsOnly = false, early = true)
+
+    @Test fun driveLight() = dashboard("01c-drive-light", gpsOnly = false, light = true)
 
     @Test fun driveDashboard() = dashboard("01-drive", gpsOnly = false)
 

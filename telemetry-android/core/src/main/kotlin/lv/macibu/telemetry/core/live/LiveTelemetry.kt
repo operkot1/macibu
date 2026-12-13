@@ -1,5 +1,6 @@
 package lv.macibu.telemetry.core.live
 
+import lv.macibu.telemetry.core.analysis.AnalysisConfig
 import lv.macibu.telemetry.core.analysis.TripAnalyzer
 import lv.macibu.telemetry.core.geo.Geo
 import lv.macibu.telemetry.core.model.AccelSource
@@ -63,8 +64,25 @@ data class LiveSnapshot(
     val peakRight: Float? = null,
     /** Most recent acceleration points (oldest → newest), only as many as the dashboard draws. */
     val history: List<GPoint> = emptyList(),
+    /** Harsh accelerations / brakings detected so far, oldest → newest (same thresholds as the report). */
+    val events: List<LiveEvent> = emptyList(),
     val quality: DataQuality = DataQuality(SpeedSource.NONE, null, null, AccelSource.NONE, LateralSource.NONE, null),
 )
+
+enum class LiveEventKind { ACCELERATION, BRAKING }
+
+/** Level of a live event: drives the colour (amber → red) on the dashboard. */
+enum class LiveLevel { MODERATE, HIGH, CRITICAL }
+
+/**
+ * A harsh acceleration or braking seen live. [peakMps2] is a positive magnitude; [tMs] is the moment
+ * of the peak. Preliminary: the report after the lesson is authoritative (e.g. emergency braking is
+ * reviewed by the instructor there).
+ */
+data class LiveEvent(val kind: LiveEventKind, val peakMps2: Float, val tMs: Long, val level: LiveLevel) {
+    val peakG: Float get() = peakMps2 / G
+    companion object { const val G = 9.80665f }
+}
 
 /**
  * Preliminary analysis of the lesson so far, made by the same [TripAnalyzer] as the final report.
@@ -89,6 +107,7 @@ data class LivePreview(
  * history points and no route.
  */
 class LiveTelemetry(
+    private val cfg: AnalysisConfig = AnalysisConfig(),
     private val historyMs: Long = 30_000,
     private val snapshotHistoryPoints: Int = 25,
     private val routeMinStepM: Double = 8.0,
@@ -112,6 +131,15 @@ class LiveTelemetry(
     // but the dashboard should still say which source is in use, not flicker to "none".
     private var lastLateral = LateralSource.NONE
     private var lastAccelSource = AccelSource.NONE
+    private val events = ArrayList<LiveEvent>()
+    // Current above-threshold episode (same rule as EventDetector: threshold held ≥ minLongEventS,
+    // or any length for speed-derived acceleration, which is already smoothed).
+    private var epKind: LiveEventKind? = null
+    private var epStartMs = 0L
+    private var epLastMs = 0L
+    private var epPeak = 0f
+    private var epPeakMs = 0L
+    private var epSmoothed = false
 
     val sampleCount: Int get() = all.size
 
@@ -148,6 +176,7 @@ class LiveTelemetry(
             withAccel++
             if (a > 0) peakAccel = max(peakAccel ?: 0f, a) else peakBrake = max(peakBrake ?: 0f, -a)
         }
+        trackEpisode(s)
         s.latAccMps2?.let { a -> if (a > 0) peakLeft = max(peakLeft ?: 0f, a) else peakRight = max(peakRight ?: 0f, -a) }
         history.addLast(GPoint(s.tMs, s.longAccMps2, s.latAccMps2))
         while (history.isNotEmpty() && s.tMs - history.first().tMs > historyMs) history.removeFirst()
@@ -156,6 +185,39 @@ class LiveTelemetry(
             if (lp == null || Geo.distanceM(lp.lat, lp.lon, s.lat, s.lon) >= routeMinStepM) route += RoutePoint(s.lat, s.lon)
         }
         last = s
+    }
+
+    private fun trackEpisode(s: TelemetrySample) {
+        val a = s.longAccMps2
+        val kind = when {
+            a == null -> null
+            a >= cfg.harshAccelMps2 -> LiveEventKind.ACCELERATION
+            a <= -cfg.harshBrakeMps2 -> LiveEventKind.BRAKING
+            else -> null
+        }
+        val gap = epKind != null && s.tMs - epLastMs > cfg.maxGapMs
+        if (epKind != null && (kind != epKind || gap)) closeEpisode()
+        if (kind == null) return
+        val mag = kotlin.math.abs(a!!)
+        if (epKind == null) {
+            epKind = kind; epStartMs = s.tMs; epPeak = mag; epPeakMs = s.tMs; epSmoothed = s.accelSource == AccelSource.SPEED_DERIVED
+        } else if (mag > epPeak) { epPeak = mag; epPeakMs = s.tMs }
+        epLastMs = s.tMs
+    }
+
+    private fun closeEpisode() {
+        val k = epKind ?: return
+        epKind = null
+        if ((epLastMs - epStartMs) / 1000f < cfg.minLongEventS && !epSmoothed) return
+        val level = when (k) {
+            LiveEventKind.ACCELERATION -> if (epPeak >= cfg.highAccelMps2) LiveLevel.HIGH else LiveLevel.MODERATE
+            LiveEventKind.BRAKING -> when {
+                epPeak >= cfg.emergencyBrakeMps2 -> LiveLevel.CRITICAL
+                epPeak >= cfg.highBrakeMps2 -> LiveLevel.HIGH
+                else -> LiveLevel.MODERATE
+            }
+        }
+        events += LiveEvent(k, epPeak, epPeakMs, level)
     }
 
     fun snapshot(): LiveSnapshot {
@@ -170,6 +232,7 @@ class LiveTelemetry(
             maxKmh = maxMps?.times(3.6f),
             peakAccel = peakAccel, peakBrake = peakBrake, peakLeft = peakLeft, peakRight = peakRight,
             history = historyTail(),
+            events = if (events.isEmpty()) emptyList() else ArrayList(events),
             quality = DataQuality(
                 speedSource = s?.speedSource ?: SpeedSource.NONE,
                 gpsAccuracyM = s?.gpsAccuracyM,

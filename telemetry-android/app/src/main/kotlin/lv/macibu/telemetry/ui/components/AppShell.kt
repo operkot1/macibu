@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -66,8 +66,8 @@ private fun Rail(items: List<NavItem>, selected: String, onSelect: (String) -> U
         Modifier.width(96.dp).fillMaxHeight().background(C.Surface).padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(48.dp).background(C.Accent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Speed, "Driving School Telemetry", tint = C.AccentInk, modifier = Modifier.size(28.dp))
+        Box(Modifier.size(48.dp).background(C.Surface2, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Speed, "Driving School Telemetry", tint = C.Accent, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.height(24.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -64,7 +64,7 @@ fun BigButton(
         ),
     ) {
         if (icon != null) { Icon(icon, null, Modifier.size(24.dp)); Spacer(Modifier.width(10.dp)) }
-        Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -171,18 +171,6 @@ fun ListRow(
 
 // ---------- Values ----------
 
-@Composable
-fun StatusChip(label: String, color: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier.background(C.Surface2, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(10.dp).background(color, CircleShape))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = C.Text, fontSize = 15.sp)
-    }
-}
-
 /** Small coloured label (role, status). */
 @Composable
 fun Pill(text: String, color: Color = C.Muted, modifier: Modifier = Modifier) {
@@ -205,7 +193,7 @@ fun DemoBadge(modifier: Modifier = Modifier) {
 fun ScoreBadge(score: Int?, modifier: Modifier = Modifier) {
     val c = C.score(score)
     Box(modifier.widthIn(min = 52.dp).background(c.copy(alpha = 0.15f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(score?.toString() ?: "—", color = c, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text(score?.toString() ?: "—", color = c, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
     }
 }
 
@@ -222,7 +210,7 @@ fun ScoreCircle(score: Int?, size: Dp = 96.dp, label: String? = null) {
                 drawArc(C.Surface3, 135f, 270f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
                 if (score != null) drawArc(c, 135f, 270f * score.coerceIn(0, 100) / 100f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
             }
-            Text(score?.toString() ?: "—", fontSize = (size.value / 2.8).sp, fontWeight = FontWeight.Bold, color = c)
+            Text(score?.toString() ?: "—", fontSize = (size.value / 2.8).sp, fontWeight = FontWeight.SemiBold, color = c)
         }
         if (label != null) Text(label, color = C.Muted, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.width(size + 28.dp))
     }
@@ -246,7 +234,7 @@ fun KpiTile(label: String, value: String, modifier: Modifier = Modifier, unit: S
             Text(label, color = C.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(value, color = valueColor, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(value, color = valueColor, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (unit != null) Text(unit, color = C.Muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
         if (hint != null) Text(hint, color = C.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

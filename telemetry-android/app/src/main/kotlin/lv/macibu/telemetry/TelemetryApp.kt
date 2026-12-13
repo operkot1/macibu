@@ -31,10 +31,10 @@ import org.osmdroid.config.Configuration as OsmConfig
 import java.util.concurrent.TimeUnit
 
 /** Manual dependency container — small app, no DI framework needed. */
-class AppContainer(private val context: Context) {
+class AppContainer(private val context: Context, private val dbOverride: AppDatabase? = null) {
     val settings = Settings(context)
     /** Opening the encrypted DB (Keystore decrypt + native SQLCipher load) is slow: [warmUp] starts it on IO at app start. */
-    val db: AppDatabase by lazy { AppDatabase.create(context, DbKeyManager(context).passphrase()) }
+    val db: AppDatabase by lazy { dbOverride ?: AppDatabase.create(context, DbKeyManager(context).passphrase()) }
     val sessions by lazy { SessionManager({ db }, LockoutStore.Persistent(settings)) }
     val retention by lazy { RawDataRetention(db, settings) }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

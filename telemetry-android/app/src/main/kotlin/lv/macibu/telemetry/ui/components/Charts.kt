@@ -16,11 +16,16 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import lv.macibu.telemetry.ui.theme.C
 import java.util.Locale
 import kotlin.math.abs
@@ -79,15 +84,13 @@ class ChartSeries(val t: LongArray, val v: FloatArray, val breakBefore: BooleanA
     }
 }
 
-private val axisTextPaint = android.graphics.Paint().apply {
-    color = android.graphics.Color.rgb(138, 151, 168); textSize = 26f; isAntiAlias = true
-}
-private val STROKE_LINE = Stroke(width = 3f)
+/** Shared label paint; colour and size are set at draw time so the light/dark theme and density apply. */
+private val axisTextPaint = android.graphics.Paint().apply { isAntiAlias = true }
 
 /**
  * Time-series line chart. The line path is built once per series and size (not on every cursor move);
  * markers and the cursor are drawn on a separate overlay so moving the cursor only redraws that layer.
- * Tap/drag selects a moment, reported via [onSelect].
+ * Tap/drag selects a moment, reported via [onSelect]. Transparent: the caller provides the surface.
  */
 @Composable
 fun TimeChart(
@@ -112,6 +115,7 @@ fun TimeChart(
         else minOf(series.minV, 0f) to maxOf(series.maxV, 1f)
     }
     val select by rememberUpdatedState(onSelect)
+    val lineC = C.Line; val faint = C.Faint; val warn = C.Warn; val cursorC = C.Text
     Box(
         modifier.fillMaxWidth().height(height)
             .pointerInput(series) {
@@ -121,11 +125,13 @@ fun TimeChart(
                 detectHorizontalDragGestures { change, _ -> select?.invoke(t0 + ((change.position.x / size.width).coerceIn(0f, 1f) * (t1 - t0)).toLong()) }
             },
     ) {
-        // Base layer: background, zero line, thresholds, the line itself and axis labels.
+        // Base layer: hairline grid, thresholds, the line itself and axis labels.
         Spacer(
             Modifier.matchParentSize().drawWithCache {
+                val padV = 6.dp.toPx()
+                val plotH = size.height - 2 * padV
                 fun px(t: Long) = (t - t0).toFloat() / (t1 - t0).coerceAtLeast(1) * size.width
-                fun py(v: Float) = size.height - (v - lo) / (hi - lo) * size.height
+                fun py(v: Float) = padV + plotH - (v - lo) / (hi - lo) * plotH
                 val path = Path()
                 for (i in 0 until series.size) {
                     val x = px(series.t[i]); val y = py(series.v[i])
@@ -133,14 +139,22 @@ fun TimeChart(
                 }
                 val hiLabel = "%.1f".format(Locale.US, hi)
                 val loLabel = "%.1f".format(Locale.US, lo)
+                val hair = 1.dp.toPx()
+                val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                val textSize = 11.sp.toPx()
                 onDrawBehind {
-                    drawRect(C.Surface2)
-                    if (symmetric) drawLine(C.Line, Offset(0f, py(0f)), Offset(size.width, py(0f)), 2f)
-                    thresholds.forEach { th -> if (th in lo..hi) drawLine(C.Warn.copy(alpha = 0.5f), Offset(0f, py(th)), Offset(size.width, py(th)), 2f) }
-                    drawPath(path, color, style = STROKE_LINE)
+                    drawLine(lineC, Offset(0f, py(hi)), Offset(size.width, py(hi)), hair)
+                    drawLine(lineC, Offset(0f, py(lo)), Offset(size.width, py(lo)), hair)
+                    if (symmetric || lo < 0f) drawLine(lineC, Offset(0f, py(0f)), Offset(size.width, py(0f)), hair)
+                    thresholds.forEach { th ->
+                        if (th in lo..hi) drawLine(warn.copy(alpha = 0.45f), Offset(0f, py(th)), Offset(size.width, py(th)), hair, pathEffect = dash)
+                    }
+                    drawPath(path, color, style = stroke)
+                    axisTextPaint.color = faint.toArgb(); axisTextPaint.textSize = textSize
                     drawContext.canvas.nativeCanvas.apply {
-                        drawText(hiLabel, 8f, 28f, axisTextPaint)
-                        drawText(loLabel, 8f, size.height - 8f, axisTextPaint)
+                        drawText(hiLabel, 4.dp.toPx(), py(hi) + textSize + 2.dp.toPx(), axisTextPaint)
+                        drawText(loLabel, 4.dp.toPx(), py(lo) - 4.dp.toPx(), axisTextPaint)
                     }
                 }
             },
@@ -148,42 +162,71 @@ fun TimeChart(
         // Overlay: event markers and the selected moment.
         Canvas(Modifier.matchParentSize()) {
             fun px(t: Long) = (t - t0).toFloat() / (t1 - t0).coerceAtLeast(1) * size.width
-            markers.forEach { m -> drawLine(m.color.copy(alpha = 0.8f), Offset(px(m.tMs), 0f), Offset(px(m.tMs), size.height), 3f) }
-            cursorMs?.let { drawLine(Color.White, Offset(px(it), 0f), Offset(px(it), size.height), 2f) }
+            val w = 1.5.dp.toPx()
+            markers.forEach { m -> drawLine(m.color.copy(alpha = 0.55f), Offset(px(m.tMs), 0f), Offset(px(m.tMs), size.height), w) }
+            cursorMs?.let {
+                val x = px(it)
+                drawLine(cursorC.copy(alpha = 0.85f), Offset(x, 0f), Offset(x, size.height), w)
+                drawCircle(cursorC, 3.dp.toPx(), Offset(x, 3.dp.toPx()))
+            }
         }
     }
 }
 
 private val NO_THRESHOLDS = FloatArray(0)
 
-private val progressTextPaint = android.graphics.Paint().apply {
-    color = android.graphics.Color.rgb(138, 151, 168); textSize = 24f; isAntiAlias = true
-}
-
-/** Simple bar/line chart for progress (one value per lesson or per week). Null = no data, not zero. */
+/**
+ * Calm line chart for progress (one value per lesson or per week). Null = no data, not zero.
+ * Transparent: drawn on the caller's card. Hairline grid, thin line, small dots; value labels only
+ * when there are few points (otherwise just the latest).
+ */
 @Composable
 fun ProgressChart(values: List<Pair<String, Double?>>, modifier: Modifier = Modifier, height: Dp = 180.dp, maxY: Double = 100.0, color: Color = C.Accent) {
+    val lineC = C.Line; val faint = C.Faint; val muted = C.Muted; val dotHole = C.Surface
     Canvas(modifier.fillMaxWidth().height(height)) {
-        val paint = progressTextPaint
-        drawRect(C.Surface2)
+        val paint = axisTextPaint
+        val textSize = 11.sp.toPx()
+        paint.textSize = textSize
+        val bottomPad = textSize + 10.dp.toPx()
+        val topPad = textSize + 8.dp.toPx()
+        val h = size.height - bottomPad - topPad
+        val hair = 1.dp.toPx()
+        listOf(0.0, 0.5, 1.0).forEach { f ->
+            val y = (topPad + h * (1 - f)).toFloat()
+            drawLine(lineC, Offset(0f, y), Offset(size.width, y), hair)
+        }
         if (values.isEmpty()) return@Canvas
         val top = maxOf(maxY, values.mapNotNull { it.second }.maxOrNull() ?: 0.0)
-        val bottomPad = 34f
-        val h = size.height - bottomPad
         val step = size.width / values.size
-        listOf(0.25, 0.5, 0.75).forEach { f -> drawLine(C.Line, Offset(0f, (h * (1 - f)).toFloat()), Offset(size.width, (h * (1 - f)).toFloat()), 1f) }
+        val fmt = if (top <= 10.0) "%.1f" else "%.0f"
+        val lastIdx = values.indexOfLast { it.second != null }
+        val showAll = values.count { it.second != null } <= 8
+        val stroke = 1.75.dp.toPx()
         var prev: Offset? = null
+        val pts = ArrayList<Pair<Offset, Int>>()
         values.forEachIndexed { i, (label, v) ->
             val x = step * i + step / 2
             if (v != null) {
-                val y = (h - v / top * h).toFloat()
-                val p = Offset(x, y)
-                prev?.let { drawLine(color, it, p, 4f) }
-                drawCircle(color, 7f, p)
-                drawContext.canvas.nativeCanvas.drawText("%.0f".format(v), x - 14f, y - 12f, paint)
+                val p = Offset(x, (topPad + h - v / top * h).toFloat())
+                prev?.let { drawLine(color, it, p, stroke, cap = StrokeCap.Round) }
+                pts += p to i
                 prev = p
             }
-            if (values.size <= 14 || i % (values.size / 10 + 1) == 0) drawContext.canvas.nativeCanvas.drawText(label, x - 30f, size.height - 6f, paint)
+            if (values.size <= 14 || i % (values.size / 10 + 1) == 0) {
+                paint.color = faint.toArgb()
+                val tw = paint.measureText(label)
+                drawContext.canvas.nativeCanvas.drawText(label, x - tw / 2, size.height - 4.dp.toPx(), paint)
+            }
+        }
+        pts.forEach { (p, i) ->
+            drawCircle(color, 3.5.dp.toPx(), p)
+            drawCircle(dotHole, 1.75.dp.toPx(), p)
+            if (showAll || i == lastIdx) {
+                val label = fmt.format(Locale.US, values[i].second)
+                paint.color = (if (i == lastIdx) muted else faint).toArgb()
+                val tw = paint.measureText(label)
+                drawContext.canvas.nativeCanvas.drawText(label, p.x - tw / 2, p.y - 8.dp.toPx(), paint)
+            }
         }
     }
 }

@@ -73,6 +73,9 @@ android {
             it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-jars").get().asFile.absolutePath)
             it.dependsOn("copyRobolectricJars")
             it.maxHeapSize = "3g"
+            // Native graphics (screenshot tests) keep native memory per test that a long-lived JVM never
+            // gives back (~12 GB for the whole suite): a fresh JVM per test class keeps it bounded.
+            it.forkEvery = 1
         }
     }
 }

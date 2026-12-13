@@ -4,6 +4,8 @@ import lv.macibu.telemetry.core.analysis.TripAnalyzer
 import lv.macibu.telemetry.core.demo.DemoPipeline
 import lv.macibu.telemetry.core.demo.DemoTripGenerator
 import lv.macibu.telemetry.core.live.LateralSource
+import lv.macibu.telemetry.core.live.LiveEventKind
+import lv.macibu.telemetry.core.live.LiveLevel
 import lv.macibu.telemetry.core.live.LiveTelemetry
 import lv.macibu.telemetry.core.live.QualityLevel
 import lv.macibu.telemetry.core.model.AccelSource
@@ -34,6 +36,22 @@ class LiveTelemetryTest {
         assertEquals(full.last().tMs, snap.history.last().tMs, "trail ends at the newest sample")
         assertTrue(live.route().size > 20, "route is kept for on-demand use")
         assertEquals(QualityLevel.GOOD, snap.quality.lateralQuality, "gyro present in the standard demo")
+    }
+
+    /** The drive screen shows harsh accelerations/brakings live; they must agree with the report. */
+    @Test fun liveEventsAgreeWithTheReport() {
+        val live = LiveTelemetry()
+        full.forEach { live.add(it) }
+        val ev = live.snapshot().events
+        val r = TripAnalyzer().analyze(full).events
+        val brakes = r.count { it.type == EventType.HARSH_BRAKING || it.type == EventType.EMERGENCY_BRAKING }
+        val accels = r.count { it.type == EventType.HARSH_ACCELERATION }
+        assertEquals(brakes, ev.count { it.kind == LiveEventKind.BRAKING }, "brakings: live $ev vs report")
+        assertEquals(accels, ev.count { it.kind == LiveEventKind.ACCELERATION }, "accelerations: live $ev vs report")
+        assertTrue(ev.zipWithNext().all { (a, b) -> a.tMs <= b.tMs }, "chronological")
+        val emergency = ev.filter { it.level == LiveLevel.CRITICAL }
+        assertEquals(r.count { it.type == EventType.EMERGENCY_BRAKING }, emergency.size)
+        assertTrue(ev.all { it.peakG in 0.2f..1.2f }, "plausible g values: $ev")
     }
 
     @Test fun previewUsesTheSameAnalysisAsTheReport() {

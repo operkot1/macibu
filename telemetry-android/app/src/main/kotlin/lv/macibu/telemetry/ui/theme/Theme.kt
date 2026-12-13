@@ -5,7 +5,12 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -15,34 +20,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Dark (default) or light palette; read through [C], so every screen recomposes when it changes. */
+object ThemeState {
+    var light by mutableStateOf(false)
+}
+
+private class Palette(
+    val bg: Long, val surface: Long, val surface2: Long, val surface3: Long, val line: Long,
+    val text: Long, val muted: Long, val faint: Long,
+    val accent: Long, val accentInk: Long, val warn: Long, val danger: Long, val success: Long, val demo: Long,
+)
+
+// Calm automotive palette: near-black neutrals, one cool-blue accent, colour only where it means something.
+private val DarkP = Palette(
+    bg = 0xFF0A0A0B, surface = 0xFF121214, surface2 = 0xFF1C1C1E, surface3 = 0xFF26262A, line = 0xFF2A2A2E,
+    text = 0xFFF5F5F7, muted = 0xFFA1A1AA, faint = 0xFF6B6B73,
+    accent = 0xFF3B82F6, accentInk = 0xFFFFFFFF, warn = 0xFFF59E0B, danger = 0xFFEF4444, success = 0xFF22C55E, demo = 0xFFA78BFA,
+)
+private val LightP = Palette(
+    bg = 0xFFF5F5F7, surface = 0xFFFFFFFF, surface2 = 0xFFEDEDF0, surface3 = 0xFFE2E2E7, line = 0xFFDCDCE1,
+    text = 0xFF0B0B0C, muted = 0xFF5E5E66, faint = 0xFF8E8E96,
+    accent = 0xFF2563EB, accentInk = 0xFFFFFFFF, warn = 0xFFD97706, danger = 0xFFDC2626, success = 0xFF16A34A, demo = 0xFF7C3AED,
+)
+
 /**
- * Design tokens. One dark graphite theme (the app lives in a car, often at night), layered surfaces
- * instead of borders, one accent colour reserved for the primary action and good results.
+ * Design tokens. Dark theme by default (the app lives in a car), light as an option. Layered surfaces
+ * instead of borders; the blue accent is reserved for the primary action and selection.
  */
 object C {
-    val Bg = Color(0xFF0E0F12)
+    private val p get() = if (ThemeState.light) LightP else DarkP
+    val Bg get() = Color(p.bg)
     /** Cards and panels. */
-    val Surface = Color(0xFF16181C)
+    val Surface get() = Color(p.surface)
     /** Inputs, list rows, secondary buttons. */
-    val Surface2 = Color(0xFF1F2227)
-    /** Pressed / selected rows. */
-    val Surface3 = Color(0xFF292D33)
-    val Line = Color(0xFF2B2F36)
-    val Text = Color(0xFFF2F4F7)
-    val Muted = Color(0xFF9AA3AE)
-    val Faint = Color(0xFF656E7A)
-    val Accent = Color(0xFF2EE6A6)
-    val AccentInk = Color(0xFF032319)
-    val AccentSoft = Color(0x1F2EE6A6)
-    val Blue = Color(0xFF4DA3FF)
-    val Warn = Color(0xFFFFB020)
-    val Danger = Color(0xFFFF4D5E)
-    val DangerSoft = Color(0x26FF4D5E)
-    val Demo = Color(0xFFB57CFF)
+    val Surface2 get() = Color(p.surface2)
+    /** Pressed / selected rows, tracks. */
+    val Surface3 get() = Color(p.surface3)
+    val Line get() = Color(p.line)
+    val Text get() = Color(p.text)
+    val Muted get() = Color(p.muted)
+    val Faint get() = Color(p.faint)
+    val Accent get() = Color(p.accent)
+    val AccentInk get() = Color(p.accentInk)
+    val AccentSoft get() = Color(p.accent).copy(alpha = if (ThemeState.light) 0.10f else 0.16f)
+    /** Kept for older call sites: same as the accent. */
+    val Blue get() = Color(p.accent)
+    val Warn get() = Color(p.warn)
+    val Danger get() = Color(p.danger)
+    val DangerSoft get() = Color(p.danger).copy(alpha = 0.14f)
+    val Success get() = Color(p.success)
+    val Demo get() = Color(p.demo)
 
     fun score(v: Int?): Color = when {
         v == null -> Muted
-        v >= 90 -> Accent
+        v >= 90 -> Success
         v >= 75 -> Warn
         else -> Danger
     }
@@ -58,22 +89,26 @@ object Sp {
     val xxl = 32.dp
 }
 
-private val scheme = darkColorScheme(
-    primary = C.Accent, onPrimary = C.AccentInk, primaryContainer = C.AccentSoft, onPrimaryContainer = C.Accent,
-    secondary = C.Blue, background = C.Bg, onBackground = C.Text,
-    surface = C.Surface, onSurface = C.Text, surfaceVariant = C.Surface2, onSurfaceVariant = C.Muted,
-    surfaceContainer = C.Surface, surfaceContainerHigh = C.Surface2, surfaceContainerHighest = C.Surface3,
-    surfaceContainerLow = C.Surface, surfaceContainerLowest = C.Bg,
-    error = C.Danger, outline = C.Line, outlineVariant = C.Line,
-)
+@Composable
+private fun scheme(): ColorScheme {
+    val base = if (ThemeState.light) lightColorScheme() else darkColorScheme()
+    return base.copy(
+        primary = C.Accent, onPrimary = C.AccentInk, primaryContainer = C.AccentSoft, onPrimaryContainer = C.Accent,
+        secondary = C.Accent, background = C.Bg, onBackground = C.Text,
+        surface = C.Surface, onSurface = C.Text, surfaceVariant = C.Surface2, onSurfaceVariant = C.Muted,
+        surfaceContainer = C.Surface, surfaceContainerHigh = C.Surface2, surfaceContainerHighest = C.Surface3,
+        surfaceContainerLow = C.Surface, surfaceContainerLowest = C.Bg,
+        error = C.Danger, outline = C.Line, outlineVariant = C.Line,
+    )
+}
 
 // Roboto (system font) has tabular digits by default, so live numbers do not jitter.
 private val base = TextStyle(fontFamily = FontFamily.Default)
 
 private val typography = Typography(
-    displayLarge = base.copy(fontWeight = FontWeight.Bold, fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = (-1).sp),
-    displayMedium = base.copy(fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 48.sp, letterSpacing = (-0.5).sp),
-    headlineLarge = base.copy(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.3).sp),
+    displayLarge = base.copy(fontWeight = FontWeight.Medium, fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = (-1).sp),
+    displayMedium = base.copy(fontWeight = FontWeight.Medium, fontSize = 44.sp, lineHeight = 48.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.3).sp),
     headlineMedium = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp),
     headlineSmall = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 28.sp),
     titleLarge = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 26.sp),
@@ -96,6 +131,6 @@ private val shapes = Shapes(
 val Digits: FontFamily = FontFamily.Default
 
 @Composable
-fun TelemetryTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes) {
+fun TelemetryTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = scheme(), typography = typography, shapes = shapes) {
     CompositionLocalProvider(LocalContentColor provides C.Text, content = content)
 }

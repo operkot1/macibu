@@ -21,21 +21,18 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import lv.macibu.telemetry.core.auth.Role
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import lv.macibu.telemetry.recording.LiveBus
 import lv.macibu.telemetry.recording.RecStatus
 import lv.macibu.telemetry.recording.RecordingService
-import lv.macibu.telemetry.ui.screens.AdminHome
 import lv.macibu.telemetry.ui.screens.DriveScreen
-import lv.macibu.telemetry.ui.screens.InstructorHome
+import lv.macibu.telemetry.ui.screens.TripSummaryScreen
 import lv.macibu.telemetry.ui.screens.LoginScreen
 import lv.macibu.telemetry.ui.screens.ProgressScreen
 import lv.macibu.telemetry.ui.screens.ReportScreen
-import lv.macibu.telemetry.ui.screens.SettingsScreen
 import lv.macibu.telemetry.ui.screens.SetupScreen
-import lv.macibu.telemetry.ui.screens.StudentHome
+import lv.macibu.telemetry.ui.screens.SignedInHome
 import lv.macibu.telemetry.ui.theme.C
 import lv.macibu.telemetry.ui.theme.TelemetryTheme
 
@@ -55,6 +52,7 @@ class MainActivity : ComponentActivity() {
         // If a lesson was interrupted (crash, power loss), the service resumes or closes it.
         runCatching { RecordingService.resume(this) }
         val container = container
+        lv.macibu.telemetry.ui.theme.ThemeState.light = container.settings.lightTheme
         setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) { AppNav(container) }
@@ -95,21 +93,23 @@ fun AppNav(container: AppContainer) {
         composable("setup") { SetupScreen(container) { nav.navigate("home") { popUpTo(0) } } }
         composable("login") { LoginScreen(container) { nav.navigate("home") { popUpTo(0) } } }
         composable("home") {
-            val s = session
-            if (s == null) LaunchedEffect(Unit) { nav.navigate("login") { popUpTo(0) } }
-            else when (s.role) {
-                Role.ADMIN -> AdminHome(container, nav)
-                Role.INSTRUCTOR -> InstructorHome(container, nav)
-                Role.STUDENT -> StudentHome(container, nav)
-            }
+            if (session == null) LaunchedEffect(Unit) { nav.navigate("login") { popUpTo(0) } }
+            else SignedInHome(container, nav, onLogout = { container.sessions.logout(); nav.navigate("login") { popUpTo(0) } })
         }
-        composable("drive") { DriveScreen(container) { lessonId -> nav.navigate("report/$lessonId") { popUpTo("home") } } }
+        composable("drive") { DriveScreen(container) { lessonId -> nav.navigate("summary/$lessonId") { popUpTo("home") } } }
+        composable("summary/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
+            val id = it.arguments!!.getString("id")!!
+            TripSummaryScreen(
+                container, id,
+                onDetails = { nav.navigate("report/$id") { popUpTo("home") } },
+                onNewTrip = { nav.navigate("home") { popUpTo("home") { inclusive = true } } },
+            )
+        }
         composable("report/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
             ReportScreen(container, it.arguments!!.getString("id")!!, onBack = { nav.popBackStack() }, onProgress = { sid -> nav.navigate("progress/$sid") })
         }
         composable("progress/{sid}", listOf(navArgument("sid") { type = NavType.StringType })) {
             ProgressScreen(container, it.arguments!!.getString("sid")!!, onBack = { nav.popBackStack() }, onLesson = { id -> nav.navigate("report/$id") })
         }
-        composable("settings") { SettingsScreen(container, onBack = { nav.popBackStack() }, onLogout = { container.sessions.logout(); nav.navigate("login") { popUpTo(0) } }) }
     }
 }
