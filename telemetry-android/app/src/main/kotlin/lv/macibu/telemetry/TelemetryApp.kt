@@ -83,6 +83,7 @@ class TelemetryApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         container = AppContainer(this)
         container.warmUp()
         OsmConfig.getInstance().apply {

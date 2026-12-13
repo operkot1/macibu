@@ -5,6 +5,11 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -56,6 +61,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) { AppNav(container) }
+                LastCrashDialog()
             }
         }
     }
@@ -112,4 +118,31 @@ fun AppNav(container: AppContainer) {
             ProgressScreen(container, it.arguments!!.getString("sid")!!, onBack = { nav.popBackStack() }, onLesson = { id -> nav.navigate("report/$id") })
         }
     }
+}
+
+/** After a crash: shows what happened once, with Copy, so it can be sent to the developer. */
+@androidx.compose.runtime.Composable
+private fun LastCrashDialog() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(CrashLog.read(ctx)) }
+    val crash = text ?: return
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val close = { CrashLog.clear(ctx); text = null }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = close,
+        containerColor = C.Surface,
+        title = { androidx.compose.material3.Text("The app closed unexpectedly last time") },
+        text = {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.heightIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                androidx.compose.material3.Text("Copy this report and send it to the developer. Your recorded lessons are safe.", color = C.Muted)
+                androidx.compose.material3.Text(crash, fontSize = 11.sp, color = C.Faint, modifier = androidx.compose.ui.Modifier.padding(top = 12.dp))
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash)); close() }) {
+                androidx.compose.material3.Text("Copy and close")
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = close) { androidx.compose.material3.Text("Close") } },
+    )
 }
