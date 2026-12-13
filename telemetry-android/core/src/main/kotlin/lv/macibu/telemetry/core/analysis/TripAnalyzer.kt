@@ -33,7 +33,10 @@ class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
             if (stats.imuCoverage < 0.5f && stats.accelCoverage > 0f)
                 add("Accelerations are derived from GPS/OBD speed changes (sensors not calibrated or missing), so short peaks are smoothed out.")
             if (stats.gpsCoverage < 0.8f) add("No GPS for ${((1 - stats.gpsCoverage) * 100).toInt()}% of the time.")
-            if (stats.longestGapS > 10) add("Recording had a ${stats.longestGapS} s gap.")
+            if (stats.longestGapS > 10) add(
+                "Recording was interrupted for " + (if (stats.longestGapS >= 120) "${stats.longestGapS / 60} min" else "${stats.longestGapS} s") +
+                    (if (stats.longestGapS >= 120) " (the device was asleep or the app was stopped); nothing is known about that time." else "."),
+            )
         }.joinToString(" ").ifBlank { null }
         return TripReport(
             stats = stats,

@@ -85,6 +85,7 @@ import lv.macibu.telemetry.ui.components.ChartMarker
 import lv.macibu.telemetry.ui.components.ChartSeries
 import lv.macibu.telemetry.ui.components.DemoBadge
 import lv.macibu.telemetry.ui.components.KpiTile
+import lv.macibu.telemetry.ui.components.parkedMinutes
 import lv.macibu.telemetry.ui.components.Pill
 import lv.macibu.telemetry.ui.components.RouteLegend
 import lv.macibu.telemetry.ui.components.RouteMap
@@ -307,9 +308,11 @@ private fun HeroSection(d: LessonDetails, wide: Boolean) {
         val s = r.stats
         FlowRow(m, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 3) {
             val tm = Modifier.weight(1f).widthIn(min = 140.dp)
-            KpiTile("Duration", fmtDuration(s.durationS), tm)
+            KpiTile("Duration", fmtDuration(s.durationS), tm, hint = parkedMinutes(s.durationS, s.movingTimeS)?.let { "parked $it min" })
             KpiTile("Distance", "%.1f".format(Locale.US, s.distanceM / 1000), tm, unit = "km")
-            KpiTile("Events", r.events.size.toString(), tm, hint = if (s.obdAvailable) "GPS · sensors · OBD2" else "GPS · sensors")
+            // What the analysis really had: never claim sensors the head unit does not have.
+            val sources = listOfNotNull("GPS".takeIf { s.gpsCoverage > 0.1f }, "sensors".takeIf { s.imuCoverage > 0.1f }, "OBD2".takeIf { s.obdAvailable })
+            KpiTile("Events", r.events.size.toString(), tm, hint = sources.joinToString(" · ").ifEmpty { null }?.let { if (it == "GPS") "GPS only" else it })
             KpiTile("Avg speed", s.avgMovingSpeedKmh?.let { "%.0f".format(Locale.US, it) } ?: "—", tm, unit = "km/h", hint = "while moving")
             KpiTile("Max speed", s.maxSpeedKmh?.let { "%.0f".format(Locale.US, it) } ?: "—", tm, unit = "km/h")
             KpiTile("Moving time", fmtDuration(s.movingTimeS), tm)

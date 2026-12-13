@@ -45,6 +45,10 @@ class AppContainer(private val context: Context, private val dbOverride: AppData
             runCatching { db }
             runCatching { retention.purge() }
         }
+        // When an instructor signs in, bring their old reports up to the current analysis (raw data permitting).
+        appScope.launch {
+            sessions.session.collect { s -> if (s != null) runCatching { if (lessons.reanalyzeOutdated() > 0) requestSync() } }
+        }
     }
     val users by lazy { UserRepository(db, sessions) }
     val cars by lazy { CarRepository(db, sessions) }

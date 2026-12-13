@@ -211,6 +211,7 @@ class RecordingService : Service() {
         val obdAddress = container.settings.obdAddress
         // After a crash/restart the dashboard continues from what is already stored, not from zero.
         live = LiveTelemetry().apply { if (recoveredGapS != null) seed(container.lessons.storedSamples(l.id)) }
+        stoppedSinceT = null
         LiveBus.state.value = LiveState(
             status = RecStatus.RECORDING, lessonId = l.id, isDemo = l.isDemo, startedAtMs = l.startMs,
             obdConfigured = !l.isDemo && obdAddress != null, recoveredGapS = recoveredGapS,
@@ -311,10 +312,14 @@ class RecordingService : Service() {
 
     private fun publish(fusion: TelemetryFusion, s: TelemetrySample) {
         if (s.lat != null) lastFixT = s.tMs
+        // Standing still: a known speed below walking pace. Unknown speed proves nothing, so it does not count.
+        val v = s.speedMps
+        if (v != null && v < 0.5f) { if (stoppedSinceT == null) stoppedSinceT = s.tMs } else stoppedSinceT = null
         val st = LiveBus.state.value
         val snap = live.snapshot()
         LiveBus.state.value = st.copy(
             elapsedS = (s.tMs - st.startedAtMs) / 1000,
+            parkedS = stoppedSinceT?.let { (s.tMs - it) / 1000 } ?: 0,
             distanceM = snap.distanceM,
             live = snap,
             speedKmh = s.speedMps?.times(3.6f),
@@ -334,6 +339,7 @@ class RecordingService : Service() {
     }
 
     private var lastFixT: Long? = null
+    private var stoppedSinceT: Long? = null
 
     private suspend fun finish() {
         val l = lesson ?: run { stopSelfClean(); return }

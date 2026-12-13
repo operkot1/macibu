@@ -15,6 +15,8 @@ data class LiveState(
     val isDemo: Boolean = false,
     val startedAtMs: Long = 0,
     val elapsedS: Long = 0,
+    /** Seconds the car has been standing still without a break (0 while moving or when speed is unknown). */
+    val parkedS: Long = 0,
     val distanceM: Double = 0.0,
     val speedKmh: Float? = null,
     val rpm: Int? = null,

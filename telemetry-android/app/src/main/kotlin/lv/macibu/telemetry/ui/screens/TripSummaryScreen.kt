@@ -53,6 +53,7 @@ import lv.macibu.telemetry.ui.components.BigButton
 import lv.macibu.telemetry.ui.components.Card
 import lv.macibu.telemetry.ui.components.DemoBadge
 import lv.macibu.telemetry.ui.components.SecondaryButton
+import lv.macibu.telemetry.ui.components.parkedMinutes
 import lv.macibu.telemetry.ui.components.fmtDuration
 import lv.macibu.telemetry.ui.theme.C
 import java.text.SimpleDateFormat
@@ -153,10 +154,19 @@ private fun Header(l: LessonEntity, r: TripReport?, compact: Boolean) {
                 Text("  Trip complete", fontSize = 15.sp, color = C.Muted)
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(fmtDuration(r?.stats?.durationS ?: 0), fontSize = if (compact) 44.sp else 56.sp, fontWeight = FontWeight.Medium)
+                // A lesson left running through a long stop: the headline is the time actually driven.
+                val parked = r?.stats?.let { parkedMinutes(it.durationS, it.movingTimeS) }
+                Text(
+                    fmtDuration(if (parked != null) r.stats.movingTimeS else r?.stats?.durationS ?: 0),
+                    fontSize = if (compact) 44.sp else 56.sp, fontWeight = FontWeight.Medium,
+                )
                 Text(
                     r?.let { "   %.1f km".format(Locale.US, it.stats.distanceM / 1000) } ?: "",
                     fontSize = if (compact) 24.sp else 30.sp, color = C.Muted, modifier = Modifier.padding(bottom = if (compact) 6.dp else 9.dp),
+                )
+                if (parked != null) Text(
+                    "   driving · parked $parked min of ${fmtDuration(r.stats.durationS)}",
+                    fontSize = if (compact) 14.sp else 16.sp, color = C.Warn, modifier = Modifier.padding(bottom = if (compact) 9.dp else 13.dp),
                 )
             }
         }

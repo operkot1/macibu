@@ -185,5 +185,23 @@ class RepositoryIntegrationTest {
         val stored = db.lessons().byId(l.id)!!
         assertEquals(fresh.overallScore, stored.overallScore); assertTrue(stored.dirty)
         assertTrue("\"analyzerVersion\":${fresh.analyzerVersion}" in stored.reportJson!!)
+
+        // Background pass after sign-in: outdated lessons are recomputed without opening them; up-to-date ones are left alone.
+        assertEquals(0, lessons.reanalyzeOutdated())
+        storeOld()
+        assertEquals(1, lessons.reanalyzeOutdated())
+        assertEquals(fresh.overallScore, db.lessons().byId(l.id)!!.overallScore)
+        assertEquals(0, lessons.reanalyzeOutdated())
+        // Not for students or admins (they cannot push lessons), and never during a recording.
+        storeOld()
+        sessions.logout(); assertNull(sessions.login("anna", "pass12345"))
+        assertEquals(0, lessons.reanalyzeOutdated())
+        assertEquals(1, db.lessons().byId(l.id)!!.overallScore)
+    }
+
+    @Test fun parkedMinutesOnlyWhenWorthTelling() {
+        assertNull(lv.macibu.telemetry.ui.components.parkedMinutes(447, 419), "a normal lesson")
+        assertNull(lv.macibu.telemetry.ui.components.parkedMinutes(3600, 3200), "6 min of lights in an hour")
+        assertEquals(53, lv.macibu.telemetry.ui.components.parkedMinutes(4164, 967), "the real 69 min lesson with 16 min of driving")
     }
 }

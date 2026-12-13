@@ -40,6 +40,7 @@ import lv.macibu.telemetry.ui.components.Pill
 import lv.macibu.telemetry.ui.components.ScoreBadge
 import lv.macibu.telemetry.ui.components.ScreenHeader
 import lv.macibu.telemetry.ui.components.fmtDuration
+import lv.macibu.telemetry.ui.components.plural
 import lv.macibu.telemetry.ui.components.fmtKm
 import lv.macibu.telemetry.ui.theme.C
 import java.text.SimpleDateFormat
@@ -73,7 +74,7 @@ fun LessonRowCard(l: LessonRow, showStudent: Boolean = true, onClick: () -> Unit
             Text(
                 listOfNotNull(
                     if (showStudent) df.format(Date(l.startMs)) else null,
-                    fmtDuration(l.durationS), fmtKm(l.distanceM), "${l.totalEvents} events", l.carPlate,
+                    fmtDuration(l.durationS), fmtKm(l.distanceM), plural(l.totalEvents, "event"), l.carPlate,
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

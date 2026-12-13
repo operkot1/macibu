@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import lv.macibu.telemetry.core.analysis.LessonComparator
@@ -76,8 +77,8 @@ class ScreenshotTest {
         )
     }
 
-    private fun dashboard(name: String, gpsOnly: Boolean, early: Boolean = false, light: Boolean = false) {
-        LiveBus.state.value = liveState(gpsOnly, early)
+    private fun dashboard(name: String, gpsOnly: Boolean, early: Boolean = false, light: Boolean = false, parkedS: Long = 0) {
+        LiveBus.state.value = liveState(gpsOnly, early).let { if (parkedS > 0) it.copy(parkedS = parkedS, speedKmh = 0f, longAcc = 0f, latAcc = 0f) else it }
         lv.macibu.telemetry.ui.theme.ThemeState.light = light
         compose.setContent {
             TelemetryTheme {
@@ -90,6 +91,13 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(500)
         save(name)
         lv.macibu.telemetry.ui.theme.ThemeState.light = false
+    }
+
+    /** Left running while parked: a calm hint for the instructor, no pop-up. */
+    @Test @Config(qualifiers = "w1024dp-h600dp-land-mdpi")
+    fun driveParkedHint() {
+        dashboard("01g-drive-parked-1024x600", gpsOnly = true, parkedS = 12 * 60 + 20)
+        compose.onNodeWithText("Parked 12 min", substring = true).assertExists()
     }
 
     /** Start of the drive: no harsh maneuvers yet (empty state). */

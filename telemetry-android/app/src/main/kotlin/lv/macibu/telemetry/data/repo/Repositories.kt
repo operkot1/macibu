@@ -325,6 +325,22 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         d.copy(lesson = l, report = report, comparison = report?.let { LessonComparator.compare(it, history) } ?: emptyList())
     }
 
+    /**
+     * Recomputes the signed-in instructor's lessons whose report came from an older analyzer and whose raw samples are
+     * still on this device (reviews are kept). Runs in the background after sign-in, so a fix in the analysis reaches
+     * old lessons without anyone opening them one by one. Returns how many were recomputed.
+     */
+    suspend fun reanalyzeOutdated(): Int = withContext(Dispatchers.IO) {
+        val s = sessions.session.value ?: return@withContext 0
+        if (s.role != Role.INSTRUCTOR || db.lessons().activeRecording() != null) return@withContext 0
+        var n = 0
+        for (id in db.lessons().withOutdatedReport(s.userId, "%\"analyzerVersion\":${TripAnalyzer.VERSION}%")) {
+            if (db.lessons().activeRecording() != null) break // a lesson started: leave the CPU to the recording
+            if (db.samples().count(id) >= 2 && analyze(id) != null) n++
+        }
+        n
+    }
+
     /** Re-runs the analysis on stored samples with instructor reviews and stores the report. */
     suspend fun analyze(lessonId: String): TripReport? = withContext(Dispatchers.Default) {
         val l = db.lessons().byId(lessonId) ?: return@withContext null

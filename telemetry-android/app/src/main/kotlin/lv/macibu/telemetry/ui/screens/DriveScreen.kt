@@ -130,6 +130,12 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, onFinish
                         fontSize = big, lineHeight = big, fontWeight = FontWeight.Normal, color = C.Text, letterSpacing = (-2).sp,
                     )
                     Text("km/h", fontSize = if (compact) 16.sp else 18.sp, color = C.Muted)
+                    // Lessons get left running through a break (seen: 53 min parked in a 69 min lesson). A calm line
+                    // for the instructor, no pop-up: nothing here should startle the student.
+                    if (s.parkedS >= PARKED_HINT_S) Text(
+                        "Parked ${s.parkedS / 60} min · hold Finish to end the lesson",
+                        fontSize = if (compact) 15.sp else 17.sp, color = C.Warn, modifier = Modifier.padding(top = 10.dp),
+                    )
                 }
                 Spacer(Modifier.width(if (compact) 40.dp else 64.dp))
                 GBubble(s.longAcc, s.latAcc, if (compact) 96.dp else 120.dp)
@@ -438,3 +444,6 @@ private fun SheetStat(label: String, value: String) {
         Text(value, fontSize = 22.sp, fontWeight = FontWeight.Medium)
     }
 }
+
+/** Standing this long shows the "parked" hint on the drive screen. */
+private const val PARKED_HINT_S = 600L

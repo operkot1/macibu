@@ -59,6 +59,9 @@ interface LessonDao {
     @Query("UPDATE lessons SET dirty = 0 WHERE id = :id AND updatedAtMs = :updatedAtMs") suspend fun markClean(id: String, updatedAtMs: Long)
     @Upsert suspend fun upsert(l: LessonEntity)
     @Query("DELETE FROM lessons WHERE isDemo = 1") suspend fun deleteDemo()
+    /** Finished lessons of an instructor whose stored report does not carry [versionMarker] (an older analysis). */
+    @Query("SELECT id FROM lessons WHERE instructorId = :instructorId AND status = 'FINISHED' AND reportJson IS NOT NULL AND reportJson NOT LIKE :versionMarker ORDER BY startMs DESC")
+    suspend fun withOutdatedReport(instructorId: String, versionMarker: String): List<String>
 }
 
 @Dao

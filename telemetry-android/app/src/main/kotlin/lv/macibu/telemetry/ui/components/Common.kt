@@ -243,3 +243,13 @@ fun KpiTile(label: String, value: String, modifier: Modifier = Modifier, unit: S
 
 fun fmtDuration(s: Long): String = if (s >= 3600) "%d:%02d:%02d".format(Locale.US, s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(Locale.US, s / 60, s % 60)
 fun fmtKm(m: Double): String = "%.1f km".format(Locale.US, m / 1000)
+
+/** "1 event", "3 events". */
+fun plural(n: Int, one: String, many: String = one + "s"): String = "$n " + if (n == 1) one else many
+
+/**
+ * Minutes the car stood during a lesson when that is worth telling (5+ min and at least a quarter of the lesson):
+ * instructors leave a lesson running through a break, and "69 min" for 16 min of driving misleads.
+ */
+fun parkedMinutes(durationS: Long, movingTimeS: Long): Long? =
+    (durationS - movingTimeS).takeIf { it >= 300 && it * 4 >= durationS }?.let { it / 60 }

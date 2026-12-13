@@ -73,6 +73,7 @@ import lv.macibu.telemetry.ui.components.Card
 import lv.macibu.telemetry.ui.components.EmptyState
 import lv.macibu.telemetry.ui.components.ListRow
 import lv.macibu.telemetry.ui.components.ScoreBadge
+import lv.macibu.telemetry.ui.components.plural
 import lv.macibu.telemetry.ui.components.ScreenHeader
 import lv.macibu.telemetry.ui.components.SecondaryButton
 import lv.macibu.telemetry.ui.components.SectionHeader
@@ -203,7 +204,7 @@ fun InstructorStartTab(container: AppContainer, nav: NavController) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         recent.forEach { l ->
                             ListRow(
-                                l.studentName ?: "—", subtitle = shortDate.format(Date(l.startMs)) + " · ${l.totalEvents} events",
+                                l.studentName ?: "—", subtitle = shortDate.format(Date(l.startMs)) + " · " + plural(l.totalEvents, "event"),
                                 leading = { ScoreBadge(l.overallScore) },
                                 onClick = if (l.status == LessonStatus.FINISHED) ({ nav.navigate("report/${l.id}") }) else null,
                             )
