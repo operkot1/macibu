@@ -23,12 +23,29 @@ object TripStatsCalculator {
             if (dtMs <= config.maxGapMs && va != null && vb != null) {
                 distance += (va + vb) / 2.0 * dtMs / 1000.0
                 if ((va + vb) / 2 >= config.movingSpeedMps) moving += dtMs
-            } else if (a.lat != null && a.lon != null && b.lat != null && b.lon != null) {
-                // Speed missing or long gap: fall back to straight-line distance between fixes.
-                distance += Geo.distanceM(a.lat, a.lon, b.lat, b.lon)
+            } else if (dtMs > config.maxGapMs && a.lat != null && a.lon != null && b.lat != null && b.lon != null) {
+                // Across a recording gap: straight line between the fixes on both sides, but only when both are
+                // accurate and the move is larger than their combined error. (This used to run for every pair of
+                // samples without speed: a car parked under a roof with jumping 60–100 m fixes "drove" tens of km.)
+                val accA = a.gpsAccuracyM ?: MAX_FIX_ACCURACY_M
+                val accB = b.gpsAccuracyM ?: MAX_FIX_ACCURACY_M
+                val d = Geo.distanceM(a.lat, a.lon, b.lat, b.lon)
+                if (accA <= MAX_FIX_ACCURACY_M && accB <= MAX_FIX_ACCURACY_M && d > accA + accB) distance += d
             }
         }
         val durationS = (samples.last().tMs - samples.first().tMs) / 1000
+        // Coverage of acceleration data is judged where it matters: while driving. Parked time without a fix (speed
+        // unknown, so no acceleration either) used to count as "no data" and could unscore braking and acceleration.
+        // A sample with unknown speed counts as driving only if the last known speed before it was a driving speed
+        // (a tunnel), not a standstill (a garage).
+        var lastKnownMoving = false
+        var drivingN = 0
+        var drivingWithAcc = 0
+        for (x in samples) {
+            val v = x.speedMps
+            if (v != null) lastKnownMoving = v >= config.movingSpeedMps
+            if (lastKnownMoving) { drivingN++; if (x.longAccMps2 != null) drivingWithAcc++ }
+        }
         val n = samples.size.toFloat()
         val speeds = samples.mapNotNull { it.speedMps }
         val longs = samples.mapNotNull { it.longAccMps2 }
@@ -46,7 +63,7 @@ object TripStatsCalculator {
             maxBrakeMps2 = longs.minOrNull()?.let { -it }?.takeIf { it > 0 },
             maxLatAccMps2 = lats.maxOfOrNull { kotlin.math.abs(it) },
             speedCoverage = speeds.size / n,
-            accelCoverage = longs.size / n,
+            accelCoverage = if (drivingN > 0) drivingWithAcc / drivingN.toFloat() else longs.size / n,
             imuCoverage = samples.count { it.accelSource == AccelSource.IMU_CALIBRATED } / n,
             gpsCoverage = samples.count { it.lat != null } / n,
             obdAvailable = samples.any { it.speedSource == SpeedSource.OBD || it.rpm != null },
@@ -54,3 +71,6 @@ object TripStatsCalculator {
         )
     }
 }
+
+/** Same limit as the fusion uses for derivatives (FusionConfig.maxGpsAccuracyM). */
+private const val MAX_FIX_ACCURACY_M = 50f

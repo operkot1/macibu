@@ -18,7 +18,8 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE role = 'STUDENT' AND active = 1 ORDER BY displayName") fun observeActiveStudents(): Flow<List<UserEntity>>
     @Query("SELECT * FROM users") fun observeAll(): Flow<List<UserEntity>>
     @Query("SELECT * FROM users WHERE dirty = 1") suspend fun dirty(): List<UserEntity>
-    @Query("UPDATE users SET dirty = 0 WHERE id IN (:ids)") suspend fun markClean(ids: List<String>)
+    /** Only if not edited since it was read for the push ([updatedAtMs] unchanged): a later edit stays dirty. */
+    @Query("UPDATE users SET dirty = 0 WHERE id = :id AND updatedAtMs = :updatedAtMs") suspend fun markClean(id: String, updatedAtMs: Long)
     @Upsert suspend fun upsert(u: UserEntity)
 }
 
@@ -27,7 +28,7 @@ interface CarDao {
     @Query("SELECT * FROM cars ORDER BY active DESC, plate") fun observeAll(): Flow<List<CarEntity>>
     @Query("SELECT * FROM cars WHERE id = :id") suspend fun byId(id: String): CarEntity?
     @Query("SELECT * FROM cars WHERE dirty = 1") suspend fun dirty(): List<CarEntity>
-    @Query("UPDATE cars SET dirty = 0 WHERE id IN (:ids)") suspend fun markClean(ids: List<String>)
+    @Query("UPDATE cars SET dirty = 0 WHERE id = :id AND updatedAtMs = :updatedAtMs") suspend fun markClean(id: String, updatedAtMs: Long)
     @Upsert suspend fun upsert(c: CarEntity)
 }
 

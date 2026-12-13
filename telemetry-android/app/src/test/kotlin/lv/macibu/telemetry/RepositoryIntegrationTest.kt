@@ -202,6 +202,19 @@ class RepositoryIntegrationTest {
     @Test fun parkedMinutesOnlyWhenWorthTelling() {
         assertNull(lv.macibu.telemetry.ui.components.parkedMinutes(447, 419), "a normal lesson")
         assertNull(lv.macibu.telemetry.ui.components.parkedMinutes(3600, 3200), "6 min of lights in an hour")
-        assertEquals(53, lv.macibu.telemetry.ui.components.parkedMinutes(4164, 967), "the real 69 min lesson with 16 min of driving")
+        assertEquals(59, lv.macibu.telemetry.ui.components.parkedMinutes(4164, 581), "the real 69 min lesson with under 10 min of driving")
+    }
+
+    @Test fun userEditedDuringPushStaysDirty() = runTest {
+        assertNull(sessions.createFirstAdmin("admin", "Admin", "admin1234"))
+        assertNull(users.save(null, "anna", "Anna", Role.STUDENT, "pass12345", null, null, true))
+        val read = db.users().dirty().first { it.login == "anna" } // what the sync read and is sending
+        Thread.sleep(5)
+        assertNull(users.save(read.id, "anna", "Anna B.", Role.STUDENT, null, null, null, true)) // edited meanwhile
+        db.users().markClean(read.id, read.updatedAtMs)
+        assertTrue(db.users().byId(read.id)!!.dirty, "the later edit would never be sent")
+        val again = db.users().byId(read.id)!!
+        db.users().markClean(again.id, again.updatedAtMs)
+        assertTrue(!db.users().byId(read.id)!!.dirty)
     }
 }

@@ -65,9 +65,28 @@ class RecordingService : Service() {
     /** Any uncaught failure ends the recording cleanly instead of crashing the process (a crash would
      *  make START_STICKY restart the service and could resume a lesson the instructor ended). */
     private val crashHandler = CoroutineExceptionHandler { _, e ->
-        LiveBus.state.value = LiveBus.state.value.copy(error = "Recording error: ${e.message ?: e.javaClass.simpleName}")
+        val msg = "Recording error: ${e.message ?: e.javaClass.simpleName}"
+        LiveBus.state.value = LiveBus.state.value.copy(error = msg)
         stopSources()
-        stopSelfClean()
+        // The pipeline died (e.g. the disk is full): close the lesson with what was stored, so the screen does not
+        // stay on "recording" for ever and Finish is not a dead button. If closing fails too, the next app start
+        // closes it (resumeIfNeeded).
+        CoroutineScope(Dispatchers.IO).launch {
+            closeOrphan(msg)
+            withContext(Dispatchers.Main) { stopSelfClean() }
+        }
+    }
+
+    /** Ends the lesson that is still marked RECORDING without a running pipeline, keeping everything stored so far. */
+    private suspend fun closeOrphan(error: String?) {
+        val id = lesson?.id ?: runCatching { container.lessons.activeRecording()?.id }.getOrNull()
+        if (id != null) {
+            runCatching { container.lessons.finish(id, container.lessons.lastSampleT(id) ?: System.currentTimeMillis()) }
+            LiveBus.state.value = LiveBus.state.value.copy(status = RecStatus.FINISHED, lessonId = id, error = error)
+            container.notifyRecordingChanged()
+            container.requestSync()
+        }
+        lesson = null
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashHandler)
     /** Set synchronously on the main thread so a double tap / concurrent resume can't begin twice. */
@@ -135,7 +154,8 @@ class RecordingService : Service() {
         val active = container.lessons.activeRecording()
         if (active == null) { stopSelfClean(); return }
         val last = container.lessons.lastSampleT(active.id) ?: active.startMs
-        val gap = System.currentTimeMillis() - last
+        // A clock that is behind the last sample (no clock battery) says nothing about how long the break was: resume.
+        val gap = (System.currentTimeMillis() - last).coerceAtLeast(0)
         if (gap > RESUME_WINDOW_MS || active.isDemo) {
             container.lessons.finish(active.id, last)
             stopSelfClean()
@@ -196,8 +216,12 @@ class RecordingService : Service() {
         lesson = l
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dst:recording").apply { acquire(4 * 60 * 60 * 1000L) }
-        wallOffsetMs = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dst:recording").apply { setReferenceCounted(false); acquire(WAKE_LOCK_MS) }
+        // Head units without a clock battery can boot with a wrong date: new samples must never be stamped earlier
+        // than what is already stored for this lesson (the analysis sorts by time and would interleave the parts).
+        val wall = System.currentTimeMillis()
+        val lastStored = if (recoveredGapS != null) container.lessons.lastSampleT(l.id) else null
+        wallOffsetMs = maxOf(wall, (lastStored ?: Long.MIN_VALUE / 2) + 1_000) - SystemClock.elapsedRealtime()
         val caps = container.capabilities
         val calKey = if (l.isDemo) "demo" else (l.carId ?: "default")
         val stored = if (l.isDemo) null else container.db.calibrations().get(calKey)?.let { AppJson.decodeFromString<MountCalibration>(it.json) }
@@ -210,7 +234,10 @@ class RecordingService : Service() {
         }
         val obdAddress = container.settings.obdAddress
         // After a crash/restart the dashboard continues from what is already stored, not from zero.
-        live = LiveTelemetry().apply { if (recoveredGapS != null) seed(container.lessons.storedSamples(l.id)) }
+        val storedSamples = if (recoveredGapS != null) container.lessons.storedSamples(l.id) else emptyList()
+        live = LiveTelemetry().apply { if (recoveredGapS != null) seed(storedSamples) }
+        // The limit the instructor had set survives a restart (otherwise speeding checks silently stop).
+        storedSamples.lastOrNull()?.speedLimitKmh?.let(fusion::setSpeedLimit)
         stoppedSinceT = null
         LiveBus.state.value = LiveState(
             status = RecStatus.RECORDING, lessonId = l.id, isDemo = l.isDemo, startedAtMs = l.startMs,
@@ -240,6 +267,7 @@ class RecordingService : Service() {
         val buffer = ArrayList<TelemetrySample>()
         var nextTick = SystemClock.elapsedRealtime() + TICK_MS
         var lastFlush = SystemClock.elapsedRealtime()
+        var lastWakeRenew = SystemClock.elapsedRealtime()
         try { while (currentCoroutineContext().isActive) {
             // Drain all pending readings, then wait for the next tick.
             while (true) {
@@ -247,14 +275,18 @@ class RecordingService : Service() {
                 handleInput(fusion, r)
             }
             val now = SystemClock.elapsedRealtime()
+            // The device slept: no burst of catch-up samples, and no sample stamped before the sleep that would
+            // carry readings from after it.
+            if (now - nextTick > 2_000) nextTick = now
             if (now >= nextTick) {
                 val s = fusion.tick(toEpoch(nextTick))
                 buffer += s
                 live.add(s)
                 nextTick += TICK_MS
-                if (now - nextTick > 2_000) nextTick = now + TICK_MS // device slept: don't emit a burst
                 publish(fusion, s)
             }
+            // A lesson can outlast any fixed wake-lock timeout (left running all day): keep renewing it.
+            if (now - lastWakeRenew >= WAKE_LOCK_MS / 3) { wakeLock?.acquire(WAKE_LOCK_MS); lastWakeRenew = now }
             if (now - lastFlush >= FLUSH_MS && buffer.isNotEmpty()) {
                 flush(buffer); lastFlush = now
             }
@@ -342,7 +374,8 @@ class RecordingService : Service() {
     private var stoppedSinceT: Long? = null
 
     private suspend fun finish() {
-        val l = lesson ?: run { stopSelfClean(); return }
+        // No lesson in this service instance (it was restarted after a failure) but one is still open: close it.
+        val l = lesson ?: run { closeOrphan(null); stopSelfClean(); return }
         LiveBus.state.value = LiveBus.state.value.copy(status = RecStatus.FINISHING)
         pipelineJob?.cancel()
         pipelineJob?.join()
@@ -401,6 +434,7 @@ class RecordingService : Service() {
         private const val TICK_MS = 200L
         private const val FLUSH_MS = 1_000L
         private const val RESUME_WINDOW_MS = 30 * 60 * 1000L
+        private const val WAKE_LOCK_MS = 60 * 60 * 1000L
 
         fun start(ctx: Context, studentId: String, instructorId: String, carId: String?, demo: Boolean) {
             val i = Intent(ctx, RecordingService::class.java).setAction(ACTION_START)

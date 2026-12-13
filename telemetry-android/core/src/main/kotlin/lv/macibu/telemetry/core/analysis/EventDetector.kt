@@ -117,9 +117,26 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
 
     private fun fmt(v: Float) = String.format(java.util.Locale.US, "%.1f", v)
 
+    /**
+     * A single wrong GPS speed reading (10, 10, 13.6, 10 m/s) differentiates into +3.6 then −3.6 m/s²: a "harsh
+     * acceleration" immediately followed by a "harsh braking" that never happened. For speed-derived values, an
+     * excursion with an opposite one of similar size right next to it (within 1.5 s) is such a glitch, not driving.
+     */
+    private fun isSpeedGlitch(samples: List<TelemetrySample>, seg: Segment): Boolean {
+        if (samples[seg.from].accelSource != AccelSource.SPEED_DERIVED) return false
+        val peak = (seg.from..seg.to).mapNotNull { samples[it].longAccMps2 }.maxByOrNull { abs(it) } ?: return false
+        fun opposite(i: Int) = samples[i].longAccMps2?.let { it * peak < 0 && abs(it) >= 0.7f * abs(peak) } == true
+        var i = seg.from - 1
+        while (i >= 0 && samples[seg.from].tMs - samples[i].tMs <= 1_500) { if (opposite(i)) return true; i-- }
+        i = seg.to + 1
+        while (i <= samples.lastIndex && samples[i].tMs - samples[seg.to].tMs <= 1_500) { if (opposite(i)) return true; i++ }
+        return false
+    }
+
     private fun braking(samples: List<TelemetrySample>): List<DrivingEvent> =
         Segments.runs(samples, cfg.maxGapMs) { (it.longAccMps2 ?: 0f) <= -cfg.harshBrakeMps2 }
             .filter { Segments.durationS(samples, it) >= cfg.minLongEventS || samples[it.from].accelSource == AccelSource.SPEED_DERIVED }
+            .filterNot { isSpeedGlitch(samples, it) }
             .map { seg ->
                 val pi = peakIndex(samples, seg) { s -> s.longAccMps2?.let { -it } }
                 val peak = -(samples[pi].longAccMps2 ?: 0f)
@@ -161,6 +178,7 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
     private fun acceleration(samples: List<TelemetrySample>): List<DrivingEvent> =
         Segments.runs(samples, cfg.maxGapMs) { (it.longAccMps2 ?: 0f) >= cfg.harshAccelMps2 }
             .filter { Segments.durationS(samples, it) >= cfg.minLongEventS || samples[it.from].accelSource == AccelSource.SPEED_DERIVED }
+            .filterNot { isSpeedGlitch(samples, it) }
             .map { seg ->
                 val pi = peakIndex(samples, seg) { it.longAccMps2 }
                 val peak = samples[pi].longAccMps2 ?: 0f
@@ -357,7 +375,9 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             val signA = samples[a.from].latAccMps2 ?: 0f
             val signB = samples[b.from].latAccMps2 ?: 0f
             val span = (samples[b.to].tMs - samples[a.from].tMs) / 1000f
-            if (signA * signB < 0 && span <= cfg.laneChangeMaxDurationS) {
+            // Without a gyroscope or accelerometer one GPS bearing outlier looks exactly like a lane change
+            // (left then right, no net heading change): such data cannot show lane changes at all.
+            if (signA * signB < 0 && span <= cfg.laneChangeMaxDurationS && !isGpsBearingLateral(samples, Segment(a.from, b.to))) {
                 val seg = Segment(a.from, b.to)
                 var heading = 0.0
                 for (i in seg.from + 1..seg.to) {
@@ -510,6 +530,8 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
         for (i in 1 until samples.size) {
             val a0 = samples[i - 1].latAccMps2 ?: continue
             val a1 = samples[i].latAccMps2 ?: continue
+            // Jerk needs a real sensor: lateral values stepped from 1 Hz GPS bearing are all "jerk".
+            if (samples[i].yawRateRadS == null && samples[i].accelSource != AccelSource.IMU_CALIBRATED) continue
             if ((samples[i].speedMps ?: 0f) < cfg.movingSpeedMps) continue
             val dt = (samples[i].tMs - samples[i - 1].tMs) / 1000.0
             if (dt <= 0 || dt * 1000 > cfg.maxGapMs) continue

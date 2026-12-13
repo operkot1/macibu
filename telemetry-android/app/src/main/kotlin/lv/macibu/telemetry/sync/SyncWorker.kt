@@ -98,8 +98,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 ),
                 PushRequest.serializer(), PushResponse.serializer(),
             )
-            db.users().markClean(users.map { it.id })
-            db.cars().markClean(cars.map { it.id })
+            users.forEach { db.users().markClean(it.id, it.updatedAtMs) }
+            cars.forEach { db.cars().markClean(it.id, it.updatedAtMs) }
             } catch (e: Exception) {
                 // A refused user/car change must not hold back the lessons: report it and go on.
                 if (!isPermanent(e)) throw e

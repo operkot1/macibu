@@ -16,8 +16,10 @@ class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
         /**
          * Bump when the analysis changes so that stored reports are recomputed from raw samples.
          * 2 (T-129): GPS-only turns judged over ±1.5 s, never "critical"; braking text shows the whole slowing.
+         * 3 (T-130): no distance from inaccurate fixes, coverage judged while driving, single GPS speed glitches and
+         *   GPS-only "lane changes"/jerk no longer produce events.
          */
-        const val VERSION = 2
+        const val VERSION = 3
     }
 
     private val detector = EventDetector(cfg)
