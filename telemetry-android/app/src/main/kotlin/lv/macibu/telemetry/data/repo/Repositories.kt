@@ -126,7 +126,16 @@ data class LessonDetails(
     val carPlate: String?,
     val comparison: List<lv.macibu.telemetry.core.analysis.Comparison>,
     val canEdit: Boolean,
-)
+) {
+    /**
+     * Raw samples are on this device (it recorded the lesson). Lessons received through sync have only the stored
+     * report: no map, charts or moment inspection, and event reviews cannot be changed (the score could not be
+     * recomputed, so reviews and score would disagree).
+     */
+    val hasRawData: Boolean get() = samples.size >= 2
+}
+
+const val NO_RAW_DATA_REVIEW = "Отметки событий меняются на устройстве, где занятие записано: здесь нет сырых данных для пересчёта оценки"
 
 class LessonRepository(private val db: AppDatabase, private val sessions: SessionManager) {
     private val analyzer = TripAnalyzer()
@@ -204,6 +213,7 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         val s = sessions.current()
         s.require(Permission.REVIEW_EVENTS)
         if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Только инструктор занятия")
+        if (db.samples().count(lessonId) < 2) throw AccessDenied(NO_RAW_DATA_REVIEW)
         if (status == ReviewStatus.AUTO) db.reviews().delete(lessonId, eventId)
         else db.reviews().put(EventReviewEntity(lessonId, eventId, status.name, System.currentTimeMillis()))
         analyze(lessonId)

@@ -84,10 +84,10 @@ class ServerTest {
                 // Student: can pull own lessons, cannot push.
                 val st = login("anna$suffix", "pass12345")
                 assertEquals(HttpStatusCode.Forbidden, client.post("/api/v1/sync/push") { bearerAuth(st.token); contentType(ContentType.Application.Json); setBody(PushRequest(emptyList(), emptyList())) }.status)
-                val pulled = client.get("/api/v1/sync/pull?since=0") { bearerAuth(st.token) }.body<PullResponse>()
+                val pulled = client.get("/api/v1/sync/pull?cursor=0") { bearerAuth(st.token) }.body<PullResponse>()
                 assertEquals(listOf(lessonId), pulled.lessons.map { it.id })
                 assertTrue(pulled.users.isEmpty(), "students do not get the user list")
-                val otherPull = client.get("/api/v1/sync/pull?since=0") { bearerAuth(other.token) }.body<PullResponse>()
+                val otherPull = client.get("/api/v1/sync/pull?cursor=0") { bearerAuth(other.token) }.body<PullResponse>()
                 assertTrue(otherPull.lessons.none { it.id == lessonId }, "foreign instructor does not see the lesson")
             }
         }

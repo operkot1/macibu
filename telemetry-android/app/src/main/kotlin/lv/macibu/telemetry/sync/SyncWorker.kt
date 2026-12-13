@@ -11,6 +11,7 @@ import lv.macibu.telemetry.core.sync.CarDto
 import lv.macibu.telemetry.core.sync.LessonDto
 import lv.macibu.telemetry.core.sync.LoginRequest
 import lv.macibu.telemetry.core.sync.LoginResponse
+import lv.macibu.telemetry.core.sync.PullResponse
 import lv.macibu.telemetry.core.sync.PushRequest
 import lv.macibu.telemetry.core.sync.PushResponse
 import lv.macibu.telemetry.core.sync.SampleBatchDto
@@ -43,6 +44,21 @@ class SyncApi(private val baseUrl: String, private val token: String?) {
         }
     }
 
+    fun <Res> get(path: String, resSer: kotlinx.serialization.KSerializer<Res>): Res {
+        val c = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 15_000; readTimeout = 60_000
+            // HttpURLConnection adds Accept-Encoding: gzip and unzips transparently.
+            token?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        try {
+            if (c.responseCode == 401) throw AuthExpired()
+            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            return AppJson.decodeFromString(resSer, c.inputStream.bufferedReader().readText())
+        } finally {
+            c.disconnect()
+        }
+    }
+
     class AuthExpired : IOException("auth expired")
 }
 
@@ -65,7 +81,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val cars = db.cars().dirty()
             val lessons = db.lessons().dirtyFinished()
             var batches = 0
-            api.post(
+            // Nothing to send = no push call (a student account may only pull; the server answers 403 to a push).
+            if (users.isNotEmpty() || cars.isNotEmpty()) api.post(
                 "/api/v1/sync/push",
                 PushRequest(
                     lessons = emptyList(), sampleBatches = emptyList(),
@@ -97,7 +114,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 )
                 db.lessons().markClean(l.id, l.updatedAtMs)
             }
-            c.settings.setSyncStatus("OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: занятий ${lessons.size}, пакетов ${batches}")
+            // Pull after push: our own changes are on the server first, so they cannot be overwritten by older copies.
+            val pulled = pullAll(api, c.settings, PullApplier(db))
+            val conflicts = if (pulled.loginConflicts > 0) ", конфликтов логинов: ${pulled.loginConflicts}" else ""
+            c.settings.setSyncStatus(
+                "OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: отправлено занятий ${lessons.size}, пакетов $batches; " +
+                    "получено занятий ${pulled.lessons}, пользователей ${pulled.users}, машин ${pulled.cars}$conflicts",
+            )
             Result.success()
         } catch (e: SyncApi.AuthExpired) {
             c.settings.syncToken = null
@@ -110,6 +133,18 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     companion object {
+        /** Pages through the server change feed; the cursor is saved after each applied page, so an interrupted pull resumes. */
+        suspend fun pullAll(api: SyncApi, settings: lv.macibu.telemetry.data.repo.Settings, applier: PullApplier, maxPages: Int = 200): PullResult {
+            var total = PullResult()
+            repeat(maxPages) {
+                val page = api.get("/api/v1/sync/pull?cursor=${settings.pullCursor}", PullResponse.serializer())
+                total += applier.apply(page)
+                settings.pullCursor = page.cursor
+                if (!page.hasMore) return total
+            }
+            return total
+        }
+
         suspend fun login(baseUrl: String, login: String, password: String, deviceId: String): LoginResponse = withContext(Dispatchers.IO) {
             SyncApi(baseUrl, null).post("/api/v1/auth/login", LoginRequest(login, password, deviceId), LoginRequest.serializer(), LoginResponse.serializer())
         }

@@ -51,5 +51,16 @@ data class PushRequest(val lessons: List<LessonDto>, val sampleBatches: List<Sam
 @Serializable
 data class PushResponse(val acceptedLessonIds: List<String>, val acceptedBatches: Int, val serverTimeMs: Long)
 
+/**
+ * One page of changes. [cursor] is a server change number: send it back as `?cursor=` for the next page and
+ * keep it for the next sync. [hasMore] = another page is available right now.
+ */
 @Serializable
-data class PullResponse(val lessons: List<LessonDto>, val users: List<UserDto>, val cars: List<CarDto>, val serverTimeMs: Long)
+data class PullResponse(
+    val lessons: List<LessonDto>,
+    val users: List<UserDto>,
+    val cars: List<CarDto>,
+    val serverTimeMs: Long,
+    val cursor: Long = 0,
+    val hasMore: Boolean = false,
+)

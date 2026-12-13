@@ -27,9 +27,10 @@ class Settings(context: Context) {
         get() = p.getString("sync_token", null)
         set(v) = p.edit().putString("sync_token", v).apply()
 
-    var lastPullMs: Long
-        get() = p.getLong("last_pull", 0)
-        set(v) = p.edit().putLong("last_pull", v).apply()
+    /** Server change number of the last applied pull page (0 = pull everything). Reset when the server account changes. */
+    var pullCursor: Long
+        get() = p.getLong("pull_cursor", 0)
+        set(v) = p.edit().putLong("pull_cursor", v).apply()
 
     private val _lastSync = MutableStateFlow(p.getString("last_sync_status", null))
     val lastSyncStatus: StateFlow<String?> = _lastSync

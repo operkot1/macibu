@@ -43,6 +43,8 @@ data class ServerConfig(
     val tokenTtlMs: Long = 30L * 24 * 3600 * 1000,
     val schoolId: String = "default",
     val schoolName: String = "Автошкола",
+    /** Max rows per table in one pull page. */
+    val pullPageSize: Int = 200,
 )
 
 @Serializable data class ErrorBody(val error: String)
@@ -134,7 +136,11 @@ fun Application.module(store: Store, cfg: ServerConfig) {
                 if (c.role == Role.STUDENT) throw Forbidden("students cannot upload data")
                 if ((req.users.isNotEmpty() || req.cars.isNotEmpty()) && c.role != Role.ADMIN && c.role != Role.INSTRUCTOR) throw Forbidden("no rights")
                 // Instructors may only create students (e.g. on an offline head unit); admin rights are not escalated via sync.
-                val users = if (c.role == Role.ADMIN) req.users else req.users.filter { it.role == Role.STUDENT.name }
+                // An instructor also must not touch an existing admin/instructor account by sending it as a "student"
+                // (that would demote or deactivate it), nor an account of another school.
+                val users = if (c.role == Role.ADMIN) req.users else req.users.filter { u ->
+                    u.role == Role.STUDENT.name && store.userById(u.id).let { cur -> cur == null || (cur.role == Role.STUDENT.name && cur.schoolId == c.schoolId) }
+                }
                 store.upsertUsers(c.schoolId, users)
                 if (c.role == Role.ADMIN) store.upsertCars(c.schoolId, req.cars)
                 val accepted = mutableListOf<String>()
@@ -159,14 +165,15 @@ fun Application.module(store: Store, cfg: ServerConfig) {
 
             get("/api/v1/sync/pull") {
                 val c = call.caller()
-                val since = call.request.queryParameters["since"]?.toLongOrNull() ?: 0L
-                val lessons = when (c.role) {
-                    Role.ADMIN -> store.lessonsSince(c.schoolId, since, null, null)
-                    Role.INSTRUCTOR -> store.lessonsSince(c.schoolId, since, null, c.userId)
-                    Role.STUDENT -> store.lessonsSince(c.schoolId, since, c.userId, null)
-                }
-                val users = if (c.role == Role.STUDENT) emptyList() else store.usersSince(c.schoolId, since)
-                call.respond(PullResponse(lessons, users, if (c.role == Role.STUDENT) emptyList() else store.carsSince(c.schoolId, since), System.currentTimeMillis()))
+                // Server change number from the previous page (0 = everything). Not a timestamp: device clocks drift.
+                val cursor = call.request.queryParameters["cursor"]?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
+                val page = store.changes(
+                    c.schoolId, cursor, cfg.pullPageSize,
+                    studentId = c.userId.takeIf { c.role == Role.STUDENT },
+                    instructorId = c.userId.takeIf { c.role == Role.INSTRUCTOR },
+                    includeDirectory = c.role != Role.STUDENT,
+                )
+                call.respond(PullResponse(page.lessons, page.users, page.cars, System.currentTimeMillis(), page.cursor, page.hasMore))
             }
         }
     }

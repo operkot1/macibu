@@ -60,14 +60,18 @@ class PdfExporter(private val context: Context) {
                 c.deductions.forEach { dd -> wrap("   ${if (dd.waived) "не учтено" else "−${"%.0f".format(dd.points)}"}: ${dd.reason}", muted) }
             }
 
-            section("Скорость, км/ч")
-            chart(d.samples) { it.speedMps?.times(3.6f) }
-            section("Продольное ускорение, м/с² (+разгон / −торможение)")
-            chart(d.samples, symmetric = true) { it.longAccMps2 }
-            section("Боковая перегрузка, м/с²")
-            chart(d.samples, symmetric = true) { it.latAccMps2 }
-            section("Маршрут (красные точки — события)")
-            route(d)
+            if (d.hasRawData) {
+                section("Скорость, км/ч")
+                chart(d.samples) { it.speedMps?.times(3.6f) }
+                section("Продольное ускорение, м/с² (+разгон / −торможение)")
+                chart(d.samples, symmetric = true) { it.longAccMps2 }
+                section("Боковая перегрузка, м/с²")
+                chart(d.samples, symmetric = true) { it.latAccMps2 }
+                section("Маршрут (красные точки — события)")
+                route(d)
+            } else {
+                wrap("Графики и маршрут не включены: занятие получено с сервера, сырые данные остались на устройстве, где оно записано.", muted)
+            }
 
             if (r.problemSegments.isNotEmpty()) {
                 section("Проблемные участки")
