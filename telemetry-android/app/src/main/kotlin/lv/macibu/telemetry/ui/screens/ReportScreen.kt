@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.TipsAndUpdates
@@ -73,6 +74,7 @@ import lv.macibu.telemetry.core.model.CategoryScore
 import lv.macibu.telemetry.core.model.DrivingEvent
 import lv.macibu.telemetry.core.model.ReviewStatus
 import lv.macibu.telemetry.core.model.Severity
+import lv.macibu.telemetry.data.db.LessonStatus
 import lv.macibu.telemetry.data.repo.LessonDetails
 import lv.macibu.telemetry.report.OsmTileSource
 import lv.macibu.telemetry.report.PdfExporter
@@ -135,12 +137,23 @@ fun ReportScreen(container: AppContainer, lessonId: String, onBack: () -> Unit, 
     val session by container.sessions.session.collectAsStateWithLifecycle()
     val canExport = session?.let { AccessPolicy.has(it.role, Permission.EXPORT_REPORTS) } == true
     val d = details
+    var changingStudent by remember { mutableStateOf(false) }
+    if (changingStudent && d != null) ChangeStudentDialog(container, d.lesson.studentId, onClose = { changingStudent = false }, onPicked = { sid ->
+        changingStudent = false
+        scope.launch {
+            runCatching { container.lessons.changeStudent(d.lesson.id, sid); container.lessons.details(d.lesson.id) }
+                .onSuccess { details = it; container.requestSync() }.onFailure { error = it.message }
+        }
+    })
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             d?.studentName ?: "Lesson report", onBack,
             subtitle = d?.let { "${dateFmt.format(Date(it.lesson.startMs))} · instructor ${it.instructorName} · ${it.carPlate ?: "no car"}" },
         ) {
             if (d != null) {
+                if (d.canEdit && d.lesson.status == LessonStatus.FINISHED) {
+                    SecondaryButton("Change student", icon = Icons.Outlined.SwapHoriz) { changingStudent = true }
+                }
                 SecondaryButton("Progress", icon = Icons.AutoMirrored.Outlined.ShowChart) { onProgress(d.lesson.studentId) }
                 if (canExport) {
                     var exporting by remember { mutableStateOf(false) }

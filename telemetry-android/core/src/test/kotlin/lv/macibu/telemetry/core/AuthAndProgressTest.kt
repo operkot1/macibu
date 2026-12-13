@@ -38,6 +38,23 @@ class AuthAndProgressTest {
     }
 
     @Test
+    fun instructorOwnStudentsAndLessonStudentChange() {
+        assertTrue(AccessPolicy.has(Role.INSTRUCTOR, Permission.ADD_OWN_STUDENTS))
+        assertFalse(AccessPolicy.has(Role.STUDENT, Permission.ADD_OWN_STUDENTS))
+        assertTrue(AccessPolicy.canEditOwnStudent(Role.INSTRUCTOR, "i1", Role.STUDENT, "i1"))
+        assertFalse(AccessPolicy.canEditOwnStudent(Role.INSTRUCTOR, "i1", Role.STUDENT, "i2"), "someone else's student")
+        assertFalse(AccessPolicy.canEditOwnStudent(Role.INSTRUCTOR, "i1", Role.INSTRUCTOR, null), "not a student")
+        assertFalse(AccessPolicy.canEditOwnStudent(Role.STUDENT, "s1", Role.STUDENT, "s1"))
+        // Own lesson to own student: yes.
+        assertTrue(AccessPolicy.canChangeLessonStudent(Role.INSTRUCTOR, "i1", "i1", Role.STUDENT, "i1"))
+        // Lesson of another instructor, target of another instructor, target not a student, admin: no.
+        assertFalse(AccessPolicy.canChangeLessonStudent(Role.INSTRUCTOR, "i1", "i2", Role.STUDENT, "i1"))
+        assertFalse(AccessPolicy.canChangeLessonStudent(Role.INSTRUCTOR, "i1", "i1", Role.STUDENT, "i2"))
+        assertFalse(AccessPolicy.canChangeLessonStudent(Role.INSTRUCTOR, "i1", "i1", Role.INSTRUCTOR, null))
+        assertFalse(AccessPolicy.canChangeLessonStudent(Role.ADMIN, "a1", "i1", Role.STUDENT, "i1"))
+    }
+
+    @Test
     fun progressTrendAndBuckets() {
         val day = 86_400_000L
         val now = 100 * day

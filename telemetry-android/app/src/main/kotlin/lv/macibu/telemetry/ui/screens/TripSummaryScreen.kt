@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -21,11 +22,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import lv.macibu.telemetry.core.auth.AccessPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +64,7 @@ private val BRAKE = setOf(EventType.HARSH_BRAKING, EventType.EMERGENCY_BRAKING)
 
 private sealed interface SummaryState {
     data object Loading : SummaryState
-    data class Ready(val lesson: LessonEntity, val report: TripReport?) : SummaryState
+    data class Ready(val lesson: LessonEntity, val report: TripReport?, val studentName: String? = null, val canChangeStudent: Boolean = false) : SummaryState
     data class Failed(val msg: String) : SummaryState
 }
 
@@ -67,9 +76,15 @@ private sealed interface SummaryState {
  */
 @Composable
 fun TripSummaryScreen(container: AppContainer?, lessonId: String, onDetails: () -> Unit, onNewTrip: () -> Unit) {
-    val state by produceState<SummaryState>(SummaryState.Loading, lessonId) {
+    var reload by remember { mutableIntStateOf(0) }
+    var changing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val state by produceState<SummaryState>(SummaryState.Loading, lessonId, reload) {
         value = try {
-            container?.lessons?.summary(lessonId)?.let { (l, r) -> SummaryState.Ready(l, r) } ?: SummaryState.Failed("Lesson not found")
+            container?.lessons?.summary(lessonId)?.let { (l, r) ->
+                val s = container.sessions.current()
+                SummaryState.Ready(l, r, container.users.byId(l.studentId)?.displayName, AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId))
+            } ?: SummaryState.Failed("Lesson not found")
         } catch (e: SecurityException) {
             SummaryState.Failed(e.message ?: "No access")
         }
@@ -105,13 +120,27 @@ fun TripSummaryScreen(container: AppContainer?, lessonId: String, onDetails: () 
                         }
                     } else Body(s.report, wide, body)
                     if (fill) Spacer(Modifier.weight(1f))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                        // Who the lesson was recorded for; the instructor fixes a wrong pick right here.
+                        if (s.studentName != null) {
+                            if (s.canChangeStudent && container != null) {
+                                SecondaryButton("${s.studentName}  ·  Change", icon = Icons.Outlined.SwapHoriz, modifier = Modifier.height(60.dp).widthIn(max = 320.dp)) { changing = true }
+                            } else Text(s.studentName, fontSize = 18.sp, color = C.Muted, maxLines = 1)
+                        }
+                        Spacer(Modifier.weight(1f))
                         SecondaryButton("New trip", icon = Icons.Outlined.Add, modifier = Modifier.height(60.dp), onClick = onNewTrip)
                         BigButton("Detailed analytics", icon = Icons.AutoMirrored.Outlined.ArrowForward, enabled = s.report != null, onClick = onDetails)
                     }
                 }
             }
         }
+    }
+    val ready = state as? SummaryState.Ready
+    if (changing && container != null && ready != null) {
+        ChangeStudentDialog(container, ready.lesson.studentId, onClose = { changing = false }, onPicked = { sid ->
+            changing = false
+            scope.launch { runCatching { container.lessons.changeStudent(lessonId, sid) }; container.requestSync(); reload++ }
+        })
     }
 }
 

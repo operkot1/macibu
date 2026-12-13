@@ -36,6 +36,7 @@ interface Store {
      */
     fun changes(schoolId: String, cursor: Long, limit: Int, studentId: String?, instructorId: String?, includeDirectory: Boolean): ChangePage
     fun lessonOwner(lessonId: String): Pair<String, String>? // schoolId, instructorId
+    fun lessonStudentId(lessonId: String): String?
     fun sampleCount(lessonId: String): Int
     fun audit(userId: String?, action: String, details: String)
 }
@@ -137,7 +138,7 @@ class PostgresStore(private val ds: DataSource) : Store {
         c.prepareStatement(
             """INSERT INTO lessons(id, school_id, student_id, instructor_id, car_id, start_ms, end_ms, is_demo, overall_score, instructor_grade,
                instructor_comment, report, reviews, updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?)
-               ON CONFLICT (id) DO UPDATE SET end_ms = EXCLUDED.end_ms, overall_score = EXCLUDED.overall_score, instructor_grade = EXCLUDED.instructor_grade,
+               ON CONFLICT (id) DO UPDATE SET student_id = EXCLUDED.student_id, end_ms = EXCLUDED.end_ms, overall_score = EXCLUDED.overall_score, instructor_grade = EXCLUDED.instructor_grade,
                instructor_comment = EXCLUDED.instructor_comment, report = EXCLUDED.report, reviews = EXCLUDED.reviews, updated_at_ms = EXCLUDED.updated_at_ms,
                received_at = now(), rev = nextval('change_seq') WHERE lessons.updated_at_ms <= EXCLUDED.updated_at_ms AND lessons.school_id = EXCLUDED.school_id""",
         ).use { ps ->
@@ -212,6 +213,12 @@ class PostgresStore(private val ds: DataSource) : Store {
         }
     }
 
+    override fun lessonStudentId(lessonId: String): String? = tx { c ->
+        c.prepareStatement("SELECT student_id FROM lessons WHERE id = ?").use { ps ->
+            ps.setString(1, lessonId); ps.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+        }
+    }
+
     override fun sampleCount(lessonId: String): Int = tx { c ->
         c.prepareStatement("SELECT COUNT(*) FROM samples WHERE lesson_id = ?").use { ps -> ps.setString(1, lessonId); ps.executeQuery().use { rs -> rs.next(); rs.getInt(1) } }
     }
@@ -277,6 +284,7 @@ class InMemoryStore : Store {
         mergeChangePage(cursor, limit, l, u, c)
     }
     override fun lessonOwner(lessonId: String) = lessons[lessonId]?.let { it.schoolId to it.instructorId }
+    override fun lessonStudentId(lessonId: String) = lessons[lessonId]?.studentId
     override fun sampleCount(lessonId: String) = samples[lessonId]?.size ?: 0
     override fun audit(userId: String?, action: String, details: String) { synchronized(auditLog) { auditLog += "$userId $action $details" } }
 }

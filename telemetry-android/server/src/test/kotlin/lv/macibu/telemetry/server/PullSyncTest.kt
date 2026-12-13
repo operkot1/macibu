@@ -170,6 +170,38 @@ class PullSyncTest {
         }
     }
 
+    @Test fun instructorMovesOwnLessonToOwnNewStudentOnly() {
+        for (store in stores()) {
+            val sfx = System.nanoTime().toString()
+            val school = "school-$sfx"
+            val cfg = ServerConfig("x".repeat(40), schoolId = school)
+            bootstrapAdmin(store, cfg, "admin$sfx", "admin12345")
+            store.createUser(UserDto("i-$sfx", school, "INSTRUCTOR", "ivan$sfx", "Ivan", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            store.createUser(UserDto("i2-$sfx", school, "INSTRUCTOR", "petr$sfx", "Petr", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            store.createUser(UserDto("s1-$sfx", school, "STUDENT", "anna$sfx", "Anna", "i-$sfx", updatedAtMs = 1), null)
+            store.createUser(UserDto("s2-$sfx", school, "STUDENT", "olga$sfx", "Olga", "i2-$sfx", updatedAtMs = 1), null)
+            testApplication {
+                application { module(store, cfg) }
+                val itok = login("ivan$sfx", "pass12345").token
+                suspend fun push(r: PushRequest) = jsonClient().post("/api/v1/sync/push") { bearerAuth(itok); contentType(ContentType.Application.Json); setBody(r) }.status
+                // Lesson recorded for the wrong student (Anna).
+                assertEquals(HttpStatusCode.OK, push(PushRequest(listOf(lesson("l-$sfx", school, "s1-$sfx", "i-$sfx", 10)), emptyList())))
+                // The walk-in is added on the head unit and the lesson is moved to them in the same push.
+                val walkIn = UserDto("w-$sfx", school, "STUDENT", "walk$sfx", "Walk-in", "i-$sfx", updatedAtMs = 20)
+                assertEquals(HttpStatusCode.OK, push(PushRequest(listOf(lesson("l-$sfx", school, "w-$sfx", "i-$sfx", 20)), emptyList(), listOf(walkIn))))
+                assertEquals("w-$sfx", store.lessonStudentId("l-$sfx"))
+                // Moving it into the history of Petr's student is refused and changes nothing.
+                assertEquals(HttpStatusCode.Forbidden, push(PushRequest(listOf(lesson("l-$sfx", school, "s2-$sfx", "i-$sfx", 30)), emptyList())))
+                assertEquals("w-$sfx", store.lessonStudentId("l-$sfx"))
+                // Moving it to an instructor account is refused too.
+                assertEquals(HttpStatusCode.Forbidden, push(PushRequest(listOf(lesson("l-$sfx", school, "i2-$sfx", "i-$sfx", 40)), emptyList())))
+                // Ivan pulls the moved lesson with the new student.
+                val pulled = pullAll(itok, 0).flatMap { it.lessons }
+                assertEquals("w-$sfx", pulled.single { it.id == "l-$sfx" }.studentId)
+            }
+        }
+    }
+
     @Test fun deactivatedOrChangedUserLosesAccessImmediately() {
         for (store in stores()) {
             val sfx = System.nanoTime().toString()

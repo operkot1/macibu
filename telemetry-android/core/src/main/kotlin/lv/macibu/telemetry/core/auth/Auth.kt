@@ -12,6 +12,8 @@ enum class Permission {
     MANAGE_USERS, MANAGE_CARS, VIEW_SCHOOL_STATS, VIEW_ALL_LESSONS,
     CONDUCT_LESSON, REVIEW_EVENTS, COMMENT_AND_GRADE, VIEW_ASSIGNED_STUDENTS,
     VIEW_OWN_LESSONS, EXPORT_REPORTS, CONFIGURE_DEVICE,
+    /** Instructor: add a student (assigned to themselves) and edit the name/phone of their own students. */
+    ADD_OWN_STUDENTS,
 }
 
 /** Role-based access control. One table, used by the app and mirrored by the server. */
@@ -24,6 +26,7 @@ object AccessPolicy {
         Role.INSTRUCTOR to setOf(
             Permission.CONDUCT_LESSON, Permission.REVIEW_EVENTS, Permission.COMMENT_AND_GRADE,
             Permission.VIEW_ASSIGNED_STUDENTS, Permission.EXPORT_REPORTS, Permission.CONFIGURE_DEVICE,
+            Permission.ADD_OWN_STUDENTS,
         ),
         Role.STUDENT to setOf(Permission.VIEW_OWN_LESSONS),
     )
@@ -43,6 +46,19 @@ object AccessPolicy {
         }
 
     fun canEditLesson(role: Role, userId: String, instructorId: String) = role == Role.INSTRUCTOR && instructorId == userId
+
+    /**
+     * Can the lesson (conducted by [lessonInstructorId]) be moved to another student, e.g. after the wrong student
+     * was picked? Only by the instructor who conducted it, and only to a student assigned to that instructor
+     * ([targetRole], [targetInstructorId] describe the new student): nobody can push a lesson into the history of
+     * someone else's student, or take one away from a lesson they did not conduct.
+     */
+    fun canChangeLessonStudent(role: Role, userId: String, lessonInstructorId: String, targetRole: Role, targetInstructorId: String?) =
+        canEditLesson(role, userId, lessonInstructorId) && targetRole == Role.STUDENT && targetInstructorId == userId
+
+    /** Can an instructor edit (name, phone, password on this device) this user? Only students assigned to them. */
+    fun canEditOwnStudent(role: Role, userId: String, targetRole: Role, targetInstructorId: String?) =
+        has(role, Permission.ADD_OWN_STUDENTS) && targetRole == Role.STUDENT && targetInstructorId == userId
 }
 
 /** PBKDF2-HMAC-SHA256 password hashing; format "pbkdf2$iterations$salt$hash" (Base64). */

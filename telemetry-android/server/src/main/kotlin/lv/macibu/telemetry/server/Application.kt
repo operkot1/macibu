@@ -188,6 +188,15 @@ fun Application.module(store: Store, cfg: ServerConfig) {
                     if (owner != null && owner.first != c.schoolId) throw Forbidden("lesson ${l.id} belongs to another school")
                     // The stored owner wins over what the client claims: nobody can take over someone else's lesson.
                     if (owner != null && c.role == Role.INSTRUCTOR && owner.second != c.userId) throw Forbidden("lesson ${l.id} belongs to another instructor")
+                    // Moving an existing lesson to another student ("the wrong student was picked"): the new student must be a
+                    // student of this school and, for an instructor, one assigned to them (AccessPolicy.canChangeLessonStudent).
+                    // Otherwise an instructor could push lessons into the history of someone else's student.
+                    if (owner != null && store.lessonStudentId(l.id) != l.studentId) {
+                        val target = store.userById(l.studentId)
+                        val ok = target != null && target.schoolId == c.schoolId && target.role == Role.STUDENT.name &&
+                            (c.role == Role.ADMIN || target.instructorId == c.userId)
+                        if (!ok) throw Forbidden("lesson ${l.id}: cannot move it to this student")
+                    }
                     store.upsertLesson(c.schoolId, l)
                     accepted += l.id
                 }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Groups
@@ -64,6 +65,7 @@ import lv.macibu.telemetry.AppContainer
 import lv.macibu.telemetry.data.db.CarEntity
 import lv.macibu.telemetry.data.db.LessonRow
 import lv.macibu.telemetry.data.db.LessonStatus
+import lv.macibu.telemetry.data.db.UserEntity
 import lv.macibu.telemetry.recording.RecordingService
 import lv.macibu.telemetry.ui.components.Avatar
 import lv.macibu.telemetry.ui.components.BigButton
@@ -102,7 +104,9 @@ fun InstructorStartTab(container: AppContainer, nav: NavController) {
     var pendingDemo by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    if (adding) StudentEditorDialog(container, null, onSaved = { id -> adding = false; studentId = id; query = "" }, onClose = { adding = false })
 
     val permissions = buildList {
         // Android 12+ ignores a FINE-only request: both must be asked together; the user may then pick "approximate".
@@ -137,12 +141,14 @@ fun InstructorStartTab(container: AppContainer, nav: NavController) {
 
     val studentPanel: @Composable (Modifier) -> Unit = { mod ->
         Card(mod, padding = 16.dp) {
-            SectionHeader("Student", subtitle = "${students.size} assigned to you")
+            SectionHeader("Student", subtitle = "${students.size} assigned to you") {
+                SecondaryButton("Add", icon = Icons.Outlined.PersonAdd) { adding = true }
+            }
             if (students.size > 5) {
                 SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
             if (students.isEmpty()) {
-                EmptyState(Icons.Outlined.Groups, "No students yet", "The administrator assigns students to instructors.")
+                EmptyState(Icons.Outlined.Groups, "No students yet", "Tap \"Add\" to enter a student yourself, or ask the administrator.")
             } else {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shown.forEach { s ->
@@ -274,10 +280,16 @@ fun InstructorStudentsTab(container: AppContainer, nav: NavController) {
     val lessons by remember { container.lessons.observeVisible() }.collectAsState(emptyList())
     val last = remember(lessons) { lastByStudent(lessons) }
     val counts = remember(lessons) { lessons.filter { it.status == LessonStatus.FINISHED }.groupingBy { it.studentId }.eachCount() }
+    var editorOpen by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<UserEntity?>(null) } // null in an open editor = new student
+    fun openEditor(st: UserEntity?) { editTarget = st; editorOpen = true }
+    if (editorOpen) StudentEditorDialog(container, editTarget, onSaved = { editorOpen = false }, onClose = { editorOpen = false })
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Students", subtitle = "${students.size} assigned to you")
+        ScreenHeader("Students", subtitle = "${students.size} assigned to you") {
+            BigButton("Add student", icon = Icons.Outlined.PersonAdd) { openEditor(null) }
+        }
         if (students.isEmpty()) {
-            EmptyState(Icons.Outlined.Groups, "No students yet", "The administrator assigns students to instructors.")
+            EmptyState(Icons.Outlined.Groups, "No students yet", "Add a student yourself — only the name is needed — or ask the administrator.")
             return@Column
         }
         LazyVerticalGrid(
@@ -301,6 +313,7 @@ fun InstructorStudentsTab(container: AppContainer, nav: NavController) {
                         )
                     }
                     ScoreBadge(l?.overallScore)
+                    androidx.compose.material3.IconButton(onClick = { openEditor(s) }, modifier = Modifier.size(48.dp)) { EditIcon() }
                 }
             }
         }

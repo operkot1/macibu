@@ -1,6 +1,7 @@
 package lv.macibu.telemetry.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.DirectionsCar
@@ -34,6 +35,7 @@ fun SignedInHome(container: AppContainer, nav: NavController, onLogout: () -> Un
             NavItem("start", "New lesson", Icons.Outlined.PlayCircle),
             NavItem("lessons", "Lessons", Icons.Outlined.History),
             NavItem("students", "Students", Icons.Outlined.Groups),
+            NavItem("guide", "Guide", Icons.AutoMirrored.Outlined.HelpOutline),
             NavItem("settings", "Settings", Icons.Outlined.Settings),
         )
         Role.ADMIN -> listOf(
@@ -56,6 +58,7 @@ fun SignedInHome(container: AppContainer, nav: NavController, onLogout: () -> Un
                 "start" -> InstructorStartTab(container, nav)
                 "lessons" -> LessonsTab(container, nav, title = "Lessons")
                 "students" -> InstructorStudentsTab(container, nav)
+                "guide" -> InstructorGuideScreen()
                 else -> SettingsScreen(container, onBack = null, onLogout = onLogout)
             }
             Role.ADMIN -> when (tab) {

@@ -103,4 +103,52 @@ class RepositoryIntegrationTest {
         val msg = sessions.login("admin", "admin1234")
         assertTrue(msg != null && msg.contains("Wait"), "locked: $msg")
     }
+
+    @Test fun instructorAddsWalkInStudentAndMovesWrongLesson() = runTest {
+        assertNull(sessions.createFirstAdmin("admin", "Admin", "admin1234"))
+        assertNull(users.save(null, "ivan", "Ivan", Role.INSTRUCTOR, "pass12345", null, null, true))
+        assertNull(users.save(null, "petr", "Petr", Role.INSTRUCTOR, "pass12345", null, null, true))
+        val ivan = db.users().byLogin("ivan")!!; val petr = db.users().byLogin("petr")!!
+        assertNull(users.save(null, "anna", "Anna", Role.STUDENT, "pass12345", ivan.id, null, true))
+        assertNull(users.save(null, "olga", "Olga", Role.STUDENT, "pass12345", petr.id, null, true))
+        val anna = db.users().byLogin("anna")!!; val olga = db.users().byLogin("olga")!!
+        sessions.logout(); assertNull(sessions.login("ivan", "pass12345"))
+
+        // Walk-in: name only. Assigned to Ivan, a login is generated, nobody can sign in without a password.
+        val walkId = users.saveOwnStudent(null, " Walk In ", "+371 2000", null, null).getOrThrow()
+        val walk = db.users().byId(walkId)!!
+        assertEquals("Walk In", walk.displayName); assertEquals("STUDENT", walk.role); assertEquals(ivan.id, walk.instructorId)
+        assertTrue(walk.login.startsWith("student")); assertTrue(walk.dirty, "goes to the server on the next sync")
+        assertTrue(users.saveOwnStudent(null, "  ", null, null, null).isFailure, "name is required")
+        assertTrue(users.saveOwnStudent(null, "Dup", null, "anna", null).isFailure, "login taken")
+        assertTrue(users.saveOwnStudent(null, "Weak", null, null, "123").isFailure, "password policy")
+        // Edit own student, optionally with a password for signing in on this unit.
+        assertTrue(users.saveOwnStudent(walkId, "Walk In Jr", null, "walkin", "walk12345").isSuccess)
+        assertEquals("walkin", db.users().byId(walkId)!!.login)
+        // Someone else's student cannot be edited.
+        assertFailsWith<AccessDenied> { users.saveOwnStudent(olga.id, "Hacked", null, null, null) }
+        assertEquals("Olga", db.users().byId(olga.id)!!.displayName)
+        assertTrue(users.observeMyStudents().first().any { it.id == walkId })
+
+        // Lesson recorded for the wrong student (Anna), moved to the walk-in.
+        val trip = DemoTripGenerator(startMs = System.currentTimeMillis()).generate()
+        val l = lessons.startLesson(anna.id, ivan.id, null, isDemo = true, startMs = trip.startMs)
+        assertFailsWith<AccessDenied>("still recording") { lessons.changeStudent(l.id, walkId) }
+        DemoPipeline.run(trip).samples.chunked(50).forEach { lessons.appendSamples(l.id, it) }
+        lessons.finish(l.id, trip.endMs)
+        val scoreBefore = db.lessons().byId(l.id)!!.overallScore
+        assertFailsWith<AccessDenied>("not Ivan's student") { lessons.changeStudent(l.id, olga.id) }
+        assertFailsWith<AccessDenied>("not a student") { lessons.changeStudent(l.id, petr.id) }
+        lessons.changeStudent(l.id, walkId)
+        val moved = db.lessons().byId(l.id)!!
+        assertEquals(walkId, moved.studentId); assertTrue(moved.dirty); assertEquals(scoreBefore, moved.overallScore, "the drive's analysis is unchanged")
+        assertEquals("Walk In Jr", lessons.details(l.id)!!.studentName)
+
+        // Another instructor cannot move Ivan's lesson, even to their own student.
+        sessions.logout(); assertNull(sessions.login("petr", "pass12345"))
+        assertFailsWith<AccessDenied> { lessons.changeStudent(l.id, olga.id) }
+        // The walk-in can sign in with the password the instructor set and sees the lesson.
+        sessions.logout(); assertNull(sessions.login("walkin", "walk12345"))
+        assertEquals(listOf(l.id), lessons.observeVisible().first().map { it.id })
+    }
 }

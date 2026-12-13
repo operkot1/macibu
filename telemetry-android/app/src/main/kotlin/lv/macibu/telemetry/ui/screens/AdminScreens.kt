@@ -162,7 +162,7 @@ private fun SearchField(value: String, placeholder: String, onChange: (String) -
 
 /** Wide dialog shell shared by the user and car editors: title, scrollable body, Save / Cancel. */
 @Composable
-private fun EditorDialog(
+internal fun EditorDialog(
     title: String, subtitle: String?, error: String?, saveLabel: String = "Save",
     onSave: () -> Unit, onClose: () -> Unit, content: @Composable () -> Unit,
 ) {
@@ -189,7 +189,7 @@ private fun EditorDialog(
 
 /** Two fields side by side when the dialog is wide enough, stacked otherwise. */
 @Composable
-private fun FieldPair(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
+internal fun FieldPair(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 460.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             first(Modifier.weight(1f)); second(Modifier.weight(1f))

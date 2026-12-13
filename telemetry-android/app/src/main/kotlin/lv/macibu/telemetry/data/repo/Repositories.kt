@@ -168,6 +168,59 @@ class UserRepository(private val db: AppDatabase, private val sessions: SessionM
         )
         null
     }
+
+    /**
+     * Instructor adds a student or edits one of their own (no administrator at hand, e.g. a walk-in before an exam).
+     * The role is always STUDENT and the student is always assigned to the instructor; login and password are
+     * optional: without a password the student simply cannot sign in on this unit (the lesson still records).
+     * Returns the student's id, or an error text.
+     */
+    suspend fun saveOwnStudent(id: String?, name: String, phone: String?, login: String?, password: String?): Result<String> = withContext(Dispatchers.IO) {
+        val s = sessions.current()
+        s.require(Permission.ADD_OWN_STUDENTS)
+        fun fail(msg: String) = Result.failure<String>(IllegalArgumentException(msg))
+        if (name.isBlank()) return@withContext fail("Enter the student's name")
+        val existing = id?.let { db.users().byId(it) }
+        if (id != null && existing == null) return@withContext fail("Student not found")
+        if (existing != null && !AccessPolicy.canEditOwnStudent(s.role, s.userId, Role.valueOf(existing.role), existing.instructorId)) {
+            throw AccessDenied("You can only edit students assigned to you")
+        }
+        val wanted = login?.trim()?.lowercase()?.ifBlank { null }
+        if (wanted != null && !LOGIN.matches(wanted)) return@withContext fail("Login: 3–32 letters, digits, dot, dash or underscore")
+        val finalLogin = when {
+            wanted != null -> {
+                val other = db.users().byLogin(wanted)
+                if (other != null && other.id != existing?.id) return@withContext fail("Login already taken")
+                wanted
+            }
+            existing != null -> existing.login
+            else -> generateLogin()
+        }
+        val hash = when {
+            !password.isNullOrBlank() -> { PasswordHasher.policyError(password)?.let { return@withContext fail(it) }; PasswordHasher.hash(password.toCharArray()) }
+            existing != null -> existing.passwordHash
+            // Nobody knows this password: the account exists for lessons, sign-in needs a password set later.
+            else -> PasswordHasher.hash(UUID.randomUUID().toString().toCharArray())
+        }
+        val now = System.currentTimeMillis()
+        val e = UserEntity(existing?.id ?: UUID.randomUUID().toString(), finalLogin, name.trim(), Role.STUDENT.name, hash,
+            s.userId, phone?.trim()?.ifBlank { null }, existing?.active ?: true, existing?.createdAtMs ?: now, now, dirty = true)
+        db.users().upsert(e)
+        Result.success(e.id)
+    }
+
+    private suspend fun generateLogin(): String {
+        repeat(20) {
+            val l = "student" + (1000 + rnd.nextInt(9000))
+            if (db.users().byLogin(l) == null) return l
+        }
+        return "student-" + UUID.randomUUID().toString().take(8)
+    }
+
+    private companion object {
+        val LOGIN = Regex("[a-z0-9._-]{3,32}")
+        val rnd = java.security.SecureRandom()
+    }
 }
 
 class CarRepository(private val db: AppDatabase, private val sessions: SessionManager) {
@@ -308,6 +361,24 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Only the lesson's instructor can do this")
         db.lessons().upsert(l.copy(instructorGrade = grade?.coerceIn(0, 100), instructorComment = comment?.trim()?.ifBlank { null },
             updatedAtMs = System.currentTimeMillis(), dirty = true))
+    }
+
+    /**
+     * The wrong student was picked for a lesson: move it to [studentId]. Only the lesson's instructor, only a
+     * finished lesson, only to a student assigned to them (AccessPolicy.canChangeLessonStudent; the server checks
+     * the same). The report stays as it is: it describes the drive, not the student; progress comparisons are
+     * computed when viewed, against the new student's history.
+     */
+    suspend fun changeStudent(lessonId: String, studentId: String) = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(lessonId) ?: throw AccessDenied("Lesson not found")
+        val s = sessions.current()
+        val target = db.users().byId(studentId) ?: throw AccessDenied("Student not found")
+        if (!AccessPolicy.canChangeLessonStudent(s.role, s.userId, l.instructorId, Role.valueOf(target.role), target.instructorId)) {
+            throw AccessDenied("Only the lesson's instructor can move it, and only to one of their own students")
+        }
+        if (l.status == LessonStatus.RECORDING) throw AccessDenied("Finish the lesson first")
+        if (l.studentId == studentId) return@withContext
+        db.lessons().upsert(l.copy(studentId = studentId, updatedAtMs = System.currentTimeMillis(), dirty = true))
     }
 
     // --- Recording support (used by RecordingService) ---
