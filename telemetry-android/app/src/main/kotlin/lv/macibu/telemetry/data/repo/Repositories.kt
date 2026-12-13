@@ -1,0 +1,244 @@
+package lv.macibu.telemetry.data.repo
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import lv.macibu.telemetry.core.analysis.LessonComparator
+import lv.macibu.telemetry.core.analysis.TripAnalyzer
+import lv.macibu.telemetry.core.auth.AccessPolicy
+import lv.macibu.telemetry.core.auth.PasswordHasher
+import lv.macibu.telemetry.core.auth.Permission
+import lv.macibu.telemetry.core.auth.Role
+import lv.macibu.telemetry.core.model.ReviewStatus
+import lv.macibu.telemetry.core.model.TelemetrySample
+import lv.macibu.telemetry.core.model.TripReport
+import lv.macibu.telemetry.core.progress.LessonSummary
+import lv.macibu.telemetry.data.db.AppDatabase
+import lv.macibu.telemetry.data.db.CarEntity
+import lv.macibu.telemetry.data.db.EventReviewEntity
+import lv.macibu.telemetry.data.db.LessonEntity
+import lv.macibu.telemetry.data.db.LessonStatus
+import lv.macibu.telemetry.data.db.SampleEntity
+import lv.macibu.telemetry.data.db.UserEntity
+import java.util.UUID
+
+val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; allowSpecialFloatingPointValues = true }
+
+class AccessDenied(msg: String) : SecurityException(msg)
+
+/** Logged-in user. Permission checks go through [require] so every repository call is guarded. */
+data class Session(val userId: String, val role: Role, val displayName: String) {
+    fun require(p: Permission) { if (!AccessPolicy.has(role, p)) throw AccessDenied("Нет прав: $p") }
+}
+
+class SessionManager(private val db: AppDatabase) {
+    private val _session = MutableStateFlow<Session?>(null)
+    val session: StateFlow<Session?> = _session
+
+    suspend fun needsSetup(): Boolean = db.users().adminCount() == 0
+
+    /** First launch: creates the school administrator. Only allowed while no admin exists. */
+    suspend fun createFirstAdmin(login: String, name: String, password: String): String? = withContext(Dispatchers.IO) {
+        if (!needsSetup()) return@withContext "Администратор уже создан"
+        PasswordHasher.policyError(password)?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        val u = UserEntity(UUID.randomUUID().toString(), login.trim().lowercase(), name.trim(), Role.ADMIN.name,
+            PasswordHasher.hash(password.toCharArray()), createdAtMs = now, updatedAtMs = now)
+        db.users().upsert(u)
+        _session.value = Session(u.id, Role.ADMIN, u.displayName)
+        null
+    }
+
+    private var failedAttempts = 0
+    private var lockedUntil = 0L
+
+    suspend fun login(login: String, password: String): String? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now < lockedUntil) return@withContext "Слишком много попыток. Подождите ${(lockedUntil - now) / 1000} с"
+        val u = db.users().byLogin(login.trim().lowercase())
+        if (u == null || !u.active || !PasswordHasher.verify(password.toCharArray(), u.passwordHash)) {
+            failedAttempts++
+            if (failedAttempts >= 5) { lockedUntil = now + 30_000; failedAttempts = 0 }
+            return@withContext "Неверный логин или пароль"
+        }
+        failedAttempts = 0
+        _session.value = Session(u.id, Role.valueOf(u.role), u.displayName)
+        null
+    }
+
+    fun logout() { _session.value = null }
+
+    fun current(): Session = _session.value ?: throw AccessDenied("Не выполнен вход")
+}
+
+class UserRepository(private val db: AppDatabase, private val sessions: SessionManager) {
+    fun observeRole(role: Role): Flow<List<UserEntity>> = db.users().observeByRole(role.name)
+    fun observeAll(): Flow<List<UserEntity>> = db.users().observeAll()
+    fun observeMyStudents(): Flow<List<UserEntity>> {
+        val s = sessions.current()
+        return if (s.role == Role.INSTRUCTOR) db.users().observeStudentsOf(s.userId) else db.users().observeActiveStudents()
+    }
+    suspend fun byId(id: String) = db.users().byId(id)
+
+    /** Admin creates/edits users. Returns an error text or null. */
+    suspend fun save(
+        id: String?, login: String, name: String, role: Role, password: String?, instructorId: String?, phone: String?, active: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        sessions.current().require(Permission.MANAGE_USERS)
+        if (login.isBlank() || name.isBlank()) return@withContext "Заполните логин и имя"
+        val existing = id?.let { db.users().byId(it) }
+        val other = db.users().byLogin(login.trim().lowercase())
+        if (other != null && other.id != existing?.id) return@withContext "Логин уже занят"
+        val hash = when {
+            !password.isNullOrBlank() -> { PasswordHasher.policyError(password)?.let { return@withContext it }; PasswordHasher.hash(password.toCharArray()) }
+            existing != null -> existing.passwordHash
+            else -> return@withContext "Задайте пароль"
+        }
+        val now = System.currentTimeMillis()
+        db.users().upsert(
+            UserEntity(existing?.id ?: UUID.randomUUID().toString(), login.trim().lowercase(), name.trim(), role.name, hash,
+                instructorId.takeIf { role == Role.STUDENT }, phone?.trim()?.ifBlank { null }, active,
+                existing?.createdAtMs ?: now, now, dirty = true),
+        )
+        null
+    }
+}
+
+class CarRepository(private val db: AppDatabase, private val sessions: SessionManager) {
+    fun observeAll() = db.cars().observeAll()
+    suspend fun save(id: String?, plate: String, model: String, transmission: String, active: Boolean): String? = withContext(Dispatchers.IO) {
+        sessions.current().require(Permission.MANAGE_CARS)
+        if (plate.isBlank()) return@withContext "Укажите номер"
+        db.cars().upsert(CarEntity(id ?: UUID.randomUUID().toString(), plate.trim().uppercase(), model.trim(), transmission, active, System.currentTimeMillis()))
+        null
+    }
+}
+
+data class LessonDetails(
+    val lesson: LessonEntity,
+    val report: TripReport?,
+    val samples: List<TelemetrySample>,
+    val studentName: String,
+    val instructorName: String,
+    val carPlate: String?,
+    val comparison: List<lv.macibu.telemetry.core.analysis.Comparison>,
+    val canEdit: Boolean,
+)
+
+class LessonRepository(private val db: AppDatabase, private val sessions: SessionManager) {
+    private val analyzer = TripAnalyzer()
+
+    fun observeVisible(): Flow<List<lv.macibu.telemetry.data.db.LessonRow>> {
+        val s = sessions.current()
+        return when (s.role) {
+            Role.ADMIN -> db.lessons().observeAll()
+            Role.INSTRUCTOR -> db.lessons().observeForInstructor(s.userId)
+            Role.STUDENT -> db.lessons().observeForStudent(s.userId)
+        }
+    }
+
+    fun observeForStudent(studentId: String) = db.lessons().observeForStudent(studentId)
+    fun observeFinishedForStudent(studentId: String) = db.lessons().observeFinishedForStudent(studentId)
+    fun observeAllFinished() = db.lessons().observeFinished()
+    fun observe(id: String) = db.lessons().observe(id)
+
+    suspend fun checkCanView(l: LessonEntity) {
+        val s = sessions.current()
+        val assigned = if (s.role == Role.INSTRUCTOR) db.users().byId(l.studentId)?.instructorId?.let { if (it == s.userId) setOf(l.studentId) else emptySet() } ?: emptySet() else emptySet()
+        if (!AccessPolicy.canViewLesson(s.role, s.userId, l.studentId, l.instructorId, assigned)) throw AccessDenied("Нет доступа к занятию")
+    }
+
+    suspend fun details(id: String): LessonDetails? = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(id) ?: return@withContext null
+        checkCanView(l)
+        val samples = db.samples().forLesson(id).map { it.toModel() }
+        val report = l.reportJson?.let { AppJson.decodeFromString<TripReport>(it) }
+        val history = db.lessons().finishedBefore(l.studentId, l.startMs).mapNotNull { h -> h.reportJson?.let { AppJson.decodeFromString<TripReport>(it) } }
+        val s = sessions.current()
+        LessonDetails(
+            l, report, samples,
+            db.users().byId(l.studentId)?.displayName ?: "—",
+            db.users().byId(l.instructorId)?.displayName ?: "—",
+            l.carId?.let { db.cars().byId(it)?.plate },
+            report?.let { LessonComparator.compare(it, history) } ?: emptyList(),
+            AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId),
+        )
+    }
+
+    /** Re-runs the analysis on stored samples with instructor reviews and stores the report. */
+    suspend fun analyze(lessonId: String): TripReport? = withContext(Dispatchers.Default) {
+        val l = db.lessons().byId(lessonId) ?: return@withContext null
+        val samples = db.samples().forLesson(lessonId).map { it.toModel() }
+        if (samples.size < 2) {
+            db.lessons().upsert(l.copy(status = LessonStatus.FINISHED, updatedAtMs = System.currentTimeMillis(), dirty = true))
+            return@withContext null
+        }
+        val reviews = db.reviews().forLesson(lessonId).associate { it.eventId to ReviewStatus.valueOf(it.status) }
+        val report = analyzer.analyze(samples, reviews)
+        val summary = LessonSummary(
+            l.id, l.startMs, report.stats.distanceM, report.stats.durationS, report.overallScore,
+            report.categories.associate { it.category to it.score }, report.eventCounts, report.events.size,
+        )
+        db.lessons().upsert(
+            l.copy(
+                status = LessonStatus.FINISHED,
+                endMs = l.endMs ?: samples.last().tMs,
+                overallScore = report.overallScore,
+                distanceM = report.stats.distanceM,
+                durationS = report.stats.durationS,
+                totalEvents = report.events.size,
+                reportJson = AppJson.encodeToString(TripReport.serializer(), report),
+                summaryJson = AppJson.encodeToString(LessonSummary.serializer(), summary),
+                updatedAtMs = System.currentTimeMillis(),
+                dirty = true,
+            ),
+        )
+        report
+    }
+
+    suspend fun setReview(lessonId: String, eventId: String, status: ReviewStatus) = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(lessonId) ?: return@withContext
+        val s = sessions.current()
+        s.require(Permission.REVIEW_EVENTS)
+        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Только инструктор занятия")
+        if (status == ReviewStatus.AUTO) db.reviews().delete(lessonId, eventId)
+        else db.reviews().put(EventReviewEntity(lessonId, eventId, status.name, System.currentTimeMillis()))
+        analyze(lessonId)
+    }
+
+    suspend fun setGradeAndComment(lessonId: String, grade: Int?, comment: String?) = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(lessonId) ?: return@withContext
+        val s = sessions.current()
+        s.require(Permission.COMMENT_AND_GRADE)
+        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Только инструктор занятия")
+        db.lessons().upsert(l.copy(instructorGrade = grade?.coerceIn(0, 100), instructorComment = comment?.trim()?.ifBlank { null },
+            updatedAtMs = System.currentTimeMillis(), dirty = true))
+    }
+
+    // --- Recording support (used by RecordingService) ---
+    suspend fun startLesson(studentId: String, instructorId: String, carId: String?, isDemo: Boolean, startMs: Long): LessonEntity {
+        val l = LessonEntity(UUID.randomUUID().toString(), studentId, instructorId, carId, startMs, isDemo = isDemo, updatedAtMs = startMs)
+        db.lessons().upsert(l)
+        return l
+    }
+
+    suspend fun appendSamples(lessonId: String, samples: List<TelemetrySample>) {
+        if (samples.isNotEmpty()) db.samples().insertAll(samples.map { SampleEntity.from(lessonId, it) })
+    }
+
+    suspend fun activeRecording() = db.lessons().activeRecording()
+
+    suspend fun markRecovered(l: LessonEntity) = db.lessons().upsert(l.copy(recoveries = l.recoveries + 1, updatedAtMs = System.currentTimeMillis()))
+
+    suspend fun finish(lessonId: String, endMs: Long): TripReport? {
+        db.lessons().byId(lessonId)?.let { db.lessons().upsert(it.copy(endMs = endMs, updatedAtMs = endMs)) }
+        return analyze(lessonId)
+    }
+
+    suspend fun lastSampleT(lessonId: String) = db.samples().lastT(lessonId)
+
+    suspend fun deleteDemo() = withContext(Dispatchers.IO) { db.samples().deleteDemo(); db.lessons().deleteDemo() }
+}

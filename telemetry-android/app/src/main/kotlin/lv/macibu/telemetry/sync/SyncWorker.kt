@@ -1,0 +1,118 @@
+package lv.macibu.telemetry.sync
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import lv.macibu.telemetry.TelemetryApp
+import lv.macibu.telemetry.core.model.ReviewStatus
+import lv.macibu.telemetry.core.sync.CarDto
+import lv.macibu.telemetry.core.sync.LessonDto
+import lv.macibu.telemetry.core.sync.LoginRequest
+import lv.macibu.telemetry.core.sync.LoginResponse
+import lv.macibu.telemetry.core.sync.PushRequest
+import lv.macibu.telemetry.core.sync.PushResponse
+import lv.macibu.telemetry.core.sync.SampleBatchDto
+import lv.macibu.telemetry.core.sync.UserDto
+import lv.macibu.telemetry.data.repo.AppJson
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.GZIPOutputStream
+
+/** Minimal HTTPS JSON client (no extra dependencies). Only https:// is allowed (cleartext disabled). */
+class SyncApi(private val baseUrl: String, private val token: String?) {
+    fun <Req, Res> post(path: String, body: Req, reqSer: kotlinx.serialization.KSerializer<Req>, resSer: kotlinx.serialization.KSerializer<Res>): Res {
+        val c = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 15_000; readTimeout = 60_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Content-Encoding", "gzip")
+            token?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        try {
+            GZIPOutputStream(c.outputStream).use { it.write(AppJson.encodeToString(reqSer, body).toByteArray()) }
+            if (c.responseCode == 401) throw AuthExpired()
+            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            return AppJson.decodeFromString(resSer, c.inputStream.bufferedReader().readText())
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    class AuthExpired : IOException("auth expired")
+}
+
+/**
+ * Offline-first sync: everything is written locally first and marked dirty; this worker pushes
+ * dirty users/cars/lessons and unsynced sample batches when a network is available. Ids are UUIDs,
+ * the server upserts by id, so retries after a dropped connection are safe.
+ */
+class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val c = (applicationContext as TelemetryApp).container
+        val url = c.settings.serverUrl
+        if (url.isBlank()) return@withContext Result.success()
+        if (!url.startsWith("https://")) { c.settings.setSyncStatus("Ошибка: адрес сервера должен начинаться с https://"); return@withContext Result.failure() }
+        val token = c.settings.syncToken ?: run { c.settings.setSyncStatus("Нет токена сервера — войдите в настройках синхронизации"); return@withContext Result.success() }
+        val api = SyncApi(url, token)
+        try {
+            val db = c.db
+            val users = db.users().dirty()
+            val cars = db.cars().dirty()
+            val lessons = db.lessons().dirtyFinished()
+            var batches = 0
+            api.post(
+                "/api/v1/sync/push",
+                PushRequest(
+                    lessons = emptyList(), sampleBatches = emptyList(),
+                    // Password hashes are never sent: the server keeps its own credentials.
+                    users = users.map { UserDto(it.id, "", it.role, it.login, it.displayName, it.instructorId, it.active, it.updatedAtMs) },
+                    cars = cars.map { CarDto(it.id, "", it.plate, it.model, it.transmission, it.updatedAtMs) },
+                ),
+                PushRequest.serializer(), PushResponse.serializer(),
+            )
+            db.users().markClean(users.map { it.id })
+            db.cars().markClean(cars.map { it.id })
+            for (l in lessons) {
+                // Samples first, in batches; the lesson is marked clean only after all batches are accepted.
+                var seq = 0
+                while (true) {
+                    val chunk = db.samples().unsynced(l.id, 2_000)
+                    if (chunk.isEmpty()) break
+                    api.post("/api/v1/sync/push", PushRequest(emptyList(), listOf(SampleBatchDto(l.id, seq++, chunk.map { it.toModel() }))),
+                        PushRequest.serializer(), PushResponse.serializer())
+                    db.samples().markSynced(chunk.map { it.rowId })
+                    batches++
+                }
+                val reviews = db.reviews().forLesson(l.id).associate { it.eventId to ReviewStatus.valueOf(it.status) }
+                api.post(
+                    "/api/v1/sync/push",
+                    PushRequest(listOf(LessonDto(l.id, "", l.studentId, l.instructorId, l.carId, l.startMs, l.endMs, l.isDemo, l.overallScore,
+                        l.instructorGrade, l.instructorComment, l.reportJson, reviews, l.updatedAtMs)), emptyList()),
+                    PushRequest.serializer(), PushResponse.serializer(),
+                )
+                db.lessons().markClean(l.id, l.updatedAtMs)
+            }
+            c.settings.setSyncStatus("OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: занятий ${lessons.size}, пакетов ${batches}")
+            Result.success()
+        } catch (e: SyncApi.AuthExpired) {
+            c.settings.syncToken = null
+            c.settings.setSyncStatus("Сессия сервера истекла — войдите заново")
+            Result.failure()
+        } catch (e: Exception) {
+            c.settings.setSyncStatus("Нет связи (${e.message}) — повтор позже, данные сохранены локально")
+            Result.retry()
+        }
+    }
+
+    companion object {
+        suspend fun login(baseUrl: String, login: String, password: String, deviceId: String): LoginResponse = withContext(Dispatchers.IO) {
+            SyncApi(baseUrl, null).post("/api/v1/auth/login", LoginRequest(login, password, deviceId), LoginRequest.serializer(), LoginResponse.serializer())
+        }
+    }
+}
+

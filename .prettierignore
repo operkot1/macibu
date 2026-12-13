@@ -8,3 +8,6 @@ package-lock.json
 docs/
 fixtures/
 CLAUDE.md
+
+# Отдельный Kotlin/Android-проект, вне зоны форматтера сайта
+telemetry-android/
