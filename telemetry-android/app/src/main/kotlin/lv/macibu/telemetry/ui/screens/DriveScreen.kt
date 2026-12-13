@@ -25,7 +25,6 @@ import lv.macibu.telemetry.ui.components.LiveMap
 import lv.macibu.telemetry.ui.components.Panel
 import lv.macibu.telemetry.ui.components.Peaks
 import lv.macibu.telemetry.ui.components.ScoreBar
-import lv.macibu.telemetry.ui.components.SpeedLimitSign
 import lv.macibu.telemetry.ui.components.StatusRow
 import lv.macibu.telemetry.ui.components.eventKindColor
 import lv.macibu.telemetry.ui.components.qualityColor
@@ -108,19 +107,12 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
             // LEFT: speed, limit, average, maximum.
             Column(Modifier.weight(0.27f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 Panel(Modifier.fillMaxWidth().weight(1f)) {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
                         if (s.isDemo) DemoBadge()
-                        BigValue(s.speedKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 104.sp else 136.sp, overLimitColor(s))
+                        // No road signs and no red "over the limit" colour here: the student watches the road,
+                        // not prompts on the screen. The limit is an instructor setting (bottom right).
+                        BigValue(s.speedKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 120.sp else 150.sp)
                         Caption("км/ч", size = if (compact) 18.sp else 22.sp)
-                        val idx = LIMITS.indexOf(s.speedLimitKmh).coerceAtLeast(0)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.clickable {
-                                val next = LIMITS[(idx + 1) % LIMITS.size]
-                                RecordingService.command(ctx, RecordingService.ACTION_LIMIT) { putExtra(RecordingService.EXTRA_LIMIT, next ?: -1) }
-                            }) {
-                            SpeedLimitSign(s.speedLimitKmh, if (compact) 64.dp else 80.dp)
-                            Caption(if (s.speedLimitKmh == null) "ограничение\nне задано" else "ограничение", size = 13.sp)
-                        }
                     }
                 }
                 Panel(Modifier.fillMaxWidth()) {
@@ -131,8 +123,7 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Caption("макс.")
-                            BigValue(s.live.maxKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp,
-                                color = if (s.speedLimitKmh != null && (s.live.maxKmh ?: 0f) > s.speedLimitKmh!! + 3) C.Warn else C.Text)
+                            BigValue(s.live.maxKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp)
                         }
                         if (s.rpm != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Caption("об/мин")
@@ -197,7 +188,16 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         Panel2.EVENTS -> EventsPanel(s)
                     }
                 }
-                HoldToStop(if (compact) 54.dp else 72.dp) { RecordingService.command(ctx, RecordingService.ACTION_STOP) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    ZoneButton(s.speedLimitKmh, if (compact) 54.dp else 72.dp, Modifier.weight(0.36f)) {
+                        val idx = LIMITS.indexOf(s.speedLimitKmh).coerceAtLeast(0)
+                        val next = LIMITS[(idx + 1) % LIMITS.size]
+                        RecordingService.command(ctx, RecordingService.ACTION_LIMIT) { putExtra(RecordingService.EXTRA_LIMIT, next ?: -1) }
+                    }
+                    Box(Modifier.weight(0.64f)) {
+                        HoldToStop(if (compact) 54.dp else 72.dp, compact) { RecordingService.command(ctx, RecordingService.ACTION_STOP) }
+                    }
+                }
             }
         }
     }
@@ -316,7 +316,7 @@ private fun CalibrationLine(s: LiveState) {
 }
 
 @Composable
-private fun HoldToStop(height: androidx.compose.ui.unit.Dp, onStop: () -> Unit) {
+private fun HoldToStop(height: androidx.compose.ui.unit.Dp, compact: Boolean, onStop: () -> Unit) {
     var progress by remember { mutableFloatStateOf(0f) }
     var holding by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(holding) {
@@ -341,14 +341,26 @@ private fun HoldToStop(height: androidx.compose.ui.unit.Dp, onStop: () -> Unit) 
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(if (progress > 0f) "Удерживайте…" else "Завершить (удерживать)", fontSize = 21.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (progress > 0f) "Удерживайте…" else "Завершить", fontSize = if (compact) 20.sp else 22.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White)
+            if (progress == 0f) Text("удерживать 1,5 с", fontSize = 13.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
+        }
     }
 }
 
-private fun overLimitColor(s: LiveState): Color {
-    val v = s.speedKmh ?: return C.Text
-    val lim = s.speedLimitKmh ?: return C.Text
-    return if (v > lim + 3) C.Danger else C.Text
+/**
+ * Instructor control: the speed-limit zone used for the "Скоростной режим" score. Deliberately plain
+ * (no road-sign look) and placed next to the finish button, away from the student's line of sight.
+ */
+@Composable
+private fun ZoneButton(limit: Int?, height: androidx.compose.ui.unit.Dp, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.height(height).background(C.Surface, RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Caption("зона", size = 13.sp)
+        Text(limit?.let { "$it" } ?: "—", fontSize = 22.sp, fontFamily = Digits, fontWeight = FontWeight.SemiBold, color = C.Muted, maxLines = 1)
+    }
 }
 
 private fun gpsLabel(s: LiveState) = when {

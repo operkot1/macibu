@@ -78,21 +78,6 @@ fun Caption(text: String, color: Color = C.Muted, size: TextUnit = 14.sp) =
 fun BigValue(text: String, size: TextUnit, color: Color = C.Text, weight: FontWeight = FontWeight.Bold) =
     Text(text, fontSize = size, lineHeight = size, fontFamily = Digits, fontWeight = weight, color = color, maxLines = 1)
 
-/** Round speed-limit sign (red ring), as on the road. Shows "—" when the instructor has not set a limit. */
-@Composable
-fun SpeedLimitSign(limit: Int?, size: Dp, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(size).background(if (limit != null) Color.White else C.Surface2, CircleShape)
-            .border(size * 0.11f, if (limit != null) C.Danger else C.Line, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            limit?.toString() ?: "—", fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.Bold,
-            color = if (limit != null) Color.Black else C.Muted, fontFamily = Digits,
-        )
-    }
-}
-
 /**
  * Friction circle (G-force). Dot = current combined acceleration (up = speeding up, left = turning left),
  * fading trail = last seconds, small ticks = peaks of the lesson on each axis. Range ±[range] m/s².
