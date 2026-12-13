@@ -125,20 +125,20 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                 val peak = -(samples[pi].longAccMps2 ?: 0f)
                 val v0 = samples[seg.from].speedMps?.times(3.6f)
                 val v1 = samples[seg.to].speedMps?.times(3.6f)
-                val speedPart = if (v0 != null && v1 != null) " (${v0.toInt()}→${v1.toInt()} км/ч)" else ""
+                val speedPart = if (v0 != null && v1 != null) " (${v0.toInt()}→${v1.toInt()} km/h)" else ""
                 val anticipated = anticipated(samples, seg.from)
                 when {
                     peak >= cfg.emergencyBrakeMps2 -> event(
-                        EventType.EMERGENCY_BRAKING, Severity.CRITICAL, samples, seg, pi, peak, "м/с²",
-                        "Замедление ${fmt(peak)} м/с²$speedPart. Могло быть вызвано дорожной ситуацией — " +
-                            "не засчитывается как ошибка, пока инструктор не оценит.",
+                        EventType.EMERGENCY_BRAKING, Severity.CRITICAL, samples, seg, pi, peak, "m/s²",
+                        "Deceleration ${fmt(peak)} m/s²$speedPart. May have been caused by the traffic situation — " +
+                            "not counted as a mistake until the instructor reviews it.",
                     )
                     else -> event(
                         EventType.HARSH_BRAKING,
                         if (peak >= cfg.highBrakeMps2) Severity.HIGH else Severity.MODERATE,
-                        samples, seg, pi, peak, "м/с²",
-                        "Замедление ${fmt(peak)} м/с²$speedPart." +
-                            if (!anticipated) " Перед торможением не было плавного сброса скорости — возможна поздняя реакция." else "",
+                        samples, seg, pi, peak, "m/s²",
+                        "Deceleration ${fmt(peak)} m/s²$speedPart." +
+                            if (!anticipated) " No gradual slowing before braking — possibly a late reaction." else "",
                     )
                 }
             }
@@ -164,8 +164,8 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                 event(
                     EventType.HARSH_ACCELERATION,
                     if (peak >= cfg.highAccelMps2) Severity.HIGH else Severity.MODERATE,
-                    samples, seg, pi, peak, "м/с²",
-                    "Ускорение ${fmt(peak)} м/с². Разгоняйтесь плавнее, нажимая педаль газа постепенно.",
+                    samples, seg, pi, peak, "m/s²",
+                    "Acceleration ${fmt(peak)} m/s². Accelerate more smoothly, pressing the throttle gradually.",
                 )
             }
 
@@ -185,8 +185,8 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                 var pi = seg.from
                 for (i in seg.from..seg.to) if (rise[i] > rise[pi]) pi = i
                 event(
-                    EventType.HARSH_THROTTLE, Severity.MODERATE, samples, seg, pi, rise[pi], "%/с",
-                    "Педаль газа нажата на ${rise[pi].toInt()}% хода быстрее чем за секунду (данные OBD2). Нажимайте газ плавно.",
+                    EventType.HARSH_THROTTLE, Severity.MODERATE, samples, seg, pi, rise[pi], "%/s",
+                    "Throttle pressed ${rise[pi].toInt()}% of travel in under a second (OBD2 data). Press the throttle smoothly.",
                 )
             }
     }
@@ -212,9 +212,9 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             }
             if (peakIdx >= 0 && peak >= cfg.roughStopMps2) {
                 out += event(
-                    EventType.ROUGH_STOP, Severity.LOW, samples, Segment(max(j, 0), i), peakIdx, peak, "м/с²",
-                    "В последние секунды перед остановкой замедление ${fmt(peak)} м/с². " +
-                        "Ослабляйте давление на тормоз перед полной остановкой.",
+                    EventType.ROUGH_STOP, Severity.LOW, samples, Segment(max(j, 0), i), peakIdx, peak, "m/s²",
+                    "Deceleration ${fmt(peak)} m/s² in the last seconds before stopping. " +
+                        "Ease off the brake just before a full stop.",
                 )
             }
         }
@@ -246,7 +246,7 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             turns++
             val pi = peakIndex(samples, seg) { it.latAccMps2?.let { a -> abs(a) } }
             val peak = abs(samples[pi].latAccMps2 ?: 0f)
-            val dir = if (heading > 0) "налево" else "направо"
+            val dir = if (heading > 0) "left" else "right"
             val vIn = samples[seg.from].speedMps?.times(3.6f)?.toInt()
             val sev = when {
                 peak >= cfg.criticalTurnMps2 -> Severity.CRITICAL
@@ -256,17 +256,17 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             }
             if (sev != null) {
                 out += event(
-                    EventType.SHARP_TURN, sev, samples, seg, pi, peak, "м/с²",
-                    "Поворот $dir на ${headingDeg.toInt()}°, боковая перегрузка ${fmt(peak)} м/с²" +
-                        (vIn?.let { ", скорость на входе $it км/ч" } ?: "") +
-                        ". Снижайте скорость до входа в поворот.",
+                    EventType.SHARP_TURN, sev, samples, seg, pi, peak, "m/s²",
+                    "Turn $dir by ${headingDeg.toInt()}°, lateral acceleration ${fmt(peak)} m/s²" +
+                        (vIn?.let { ", entry speed $it km/h" } ?: "") +
+                        ". Slow down before entering the turn.",
                 )
             }
             val corrections = steeringCorrections(samples, seg)
             if (corrections >= 3) {
                 out += event(
-                    EventType.JERKY_STEERING, Severity.LOW, samples, seg, pi, corrections.toFloat(), "коррекций",
-                    "В повороте $dir было $corrections резких коррекций руля. Держите руль плавно, без подруливаний.",
+                    EventType.JERKY_STEERING, Severity.LOW, samples, seg, pi, corrections.toFloat(), "corrections",
+                    "$corrections abrupt steering corrections in the $dir turn. Steer smoothly, without extra corrections.",
                 )
             }
         }
@@ -330,13 +330,13 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                     val pi = peakIndex(samples, seg) { it.latAccMps2?.let { v -> abs(v) } }
                     val peak = abs(samples[pi].latAccMps2 ?: 0f)
                     if (peak >= cfg.abruptLaneChangeMps2) {
-                        val dir = if (signA > 0) "влево" else "вправо"
+                        val dir = if (signA > 0) "left" else "right"
                         out += event(
                             EventType.ABRUPT_LANE_CHANGE,
                             if (peak >= 3.0f) Severity.HIGH else Severity.MODERATE,
-                            samples, seg, pi, peak, "м/с²",
-                            "Перестроение $dir за ${fmt(span)} с с боковой перегрузкой ${fmt(peak)} м/с². " +
-                                "Перестраивайтесь плавнее, заранее включив указатель поворота.",
+                            samples, seg, pi, peak, "m/s²",
+                            "Lane change to the $dir in ${fmt(span)} s with lateral acceleration ${fmt(peak)} m/s². " +
+                                "Change lanes more smoothly and signal in advance.",
                         )
                     }
                     k += 2
@@ -365,9 +365,9 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                         excess > 10 -> Severity.HIGH
                         else -> Severity.MODERATE
                     },
-                    samples, seg, pi, excess, "км/ч",
-                    "Скорость ${((p.speedMps ?: 0f) * 3.6f).toInt()} км/ч при ограничении ${p.speedLimitKmh} км/ч " +
-                        "в течение ${Segments.durationS(samples, seg).toInt()} с.",
+                    samples, seg, pi, excess, "km/h",
+                    "Speed ${((p.speedMps ?: 0f) * 3.6f).toInt()} km/h with a ${p.speedLimitKmh} km/h limit " +
+                        "for ${Segments.durationS(samples, seg).toInt()} s.",
                 )
             }
 
@@ -396,8 +396,8 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                         EventType.SPEED_INSTABILITY,
                         if (cv > cfg.speedCvThreshold * 1.7f) Severity.MODERATE else Severity.LOW,
                         samples, seg, i, cv * 100, "%",
-                        "На участке ${cfg.cruiseWindowS} с скорость колебалась на ${(cv * 100).toInt()}% от средней " +
-                            "(${(st.avg * 3.6).toInt()} км/ч). Держите ровную скорость, если позволяет обстановка.",
+                        "Over ${cfg.cruiseWindowS} s the speed varied by ${(cv * 100).toInt()}% of the average " +
+                            "(${(st.avg * 3.6).toInt()} km/h). Keep a steady speed when traffic allows.",
                     )
                 }
                 i = j
@@ -426,9 +426,9 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             }
             if (cycles >= cfg.stopAndGoMinCycles && j > i + 1) {
                 out += event(
-                    EventType.STOP_AND_GO, Severity.LOW, samples, Segment(i, j - 1), i, cycles.toFloat(), "циклов",
-                    "За ${cfg.stopAndGoWindowS} с — $cycles циклов «разгон–торможение». Может быть вызвано " +
-                        "плотным движением; иначе — увеличьте дистанцию и двигайтесь накатом.",
+                    EventType.STOP_AND_GO, Severity.LOW, samples, Segment(i, j - 1), i, cycles.toFloat(), "cycles",
+                    "$cycles accelerate–brake cycles within ${cfg.stopAndGoWindowS} s. May be caused by " +
+                        "heavy traffic; otherwise keep a larger gap and coast more.",
                 )
             }
             i = j.coerceAtLeast(i + 1)
@@ -449,8 +449,8 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
                 }
                 val jerk = sqrt(st.variance + st.avg * st.avg).toFloat()
                 if (jerk > 2.5f) event(
-                    EventType.UNEVEN_ACCELERATION, Severity.LOW, samples, seg, seg.from, jerk, "м/с³",
-                    "Разгон рывками (рывок ${fmt(jerk)} м/с³). Плавнее работайте педалями, особенно при переключении передач.",
+                    EventType.UNEVEN_ACCELERATION, Severity.LOW, samples, seg, seg.from, jerk, "m/s³",
+                    "Jerky acceleration (jerk ${fmt(jerk)} m/s³). Use the pedals more smoothly, especially when shifting gears.",
                 ) else null
             }
 

@@ -77,7 +77,7 @@ class ObdManager(private val context: Context, private val onReading: (ObdReadin
                     _state.value = ObdState.INITIALIZING
                     if (!client.initialize()) {
                         _state.value = ObdState.NO_ECU
-                        _info.value = "Адаптер ${client.adapterVersion ?: ""} не видит ЭБУ (зажигание выключено?)"
+                        _info.value = "Adapter ${client.adapterVersion ?: ""} cannot see the ECU (ignition off?)"
                         client.close()
                         delay(10_000)
                         continue
@@ -108,8 +108,8 @@ class ObdManager(private val context: Context, private val onReading: (ObdReadin
     @SuppressLint("MissingPermission") // BLUETOOTH_CONNECT is requested by the UI before pairing.
     private fun connect(address: String): BluetoothSocket {
         val adapter: BluetoothAdapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-            ?: throw IOException("Bluetooth недоступен")
-        if (!adapter.isEnabled) throw IOException("Bluetooth выключен")
+            ?: throw IOException("Bluetooth unavailable")
+        if (!adapter.isEnabled) throw IOException("Bluetooth is off")
         val device = adapter.getRemoteDevice(address)
         runCatching { adapter.cancelDiscovery() }
         val attempts = listOf<() -> BluetoothSocket>(
@@ -128,7 +128,7 @@ class ObdManager(private val context: Context, private val onReading: (ObdReadin
                 last = e
             }
         }
-        throw IOException("Не удалось подключиться к OBD2: ${last?.message}")
+        throw IOException("Could not connect to OBD2: ${last?.message}")
     }
 
     companion object {

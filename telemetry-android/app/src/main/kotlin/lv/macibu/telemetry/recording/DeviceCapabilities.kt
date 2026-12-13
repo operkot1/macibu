@@ -25,10 +25,10 @@ data class DeviceCapabilities(
     val hasGyroscope get() = gyroscope != null
     val mode: String
         get() = when {
-            !gpsProvider -> "Нет GPS — запись невозможна без OBD2-скорости"
-            hasAccelerometer && hasGyroscope -> "GPS + акселерометр + гироскоп"
-            hasAccelerometer -> "GPS + акселерометр (без гироскопа: повороты по GPS-курсу)"
-            else -> "Только GPS (ускорения по изменению скорости)"
+            !gpsProvider -> "No GPS — recording needs OBD2 speed"
+            hasAccelerometer && hasGyroscope -> "GPS + accelerometer + gyroscope"
+            hasAccelerometer -> "GPS + accelerometer (no gyroscope: turns from GPS heading)"
+            else -> "GPS only (acceleration from speed changes)"
         }
 
     companion object {

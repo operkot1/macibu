@@ -118,7 +118,7 @@ class RecordingService : Service() {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW))
         }
         val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, notification("Идёт запись занятия"), types)
+        ServiceCompat.startForeground(this, NOTIF_ID, notification("Recording lesson"), types)
     }
 
     private fun notification(text: String): Notification {

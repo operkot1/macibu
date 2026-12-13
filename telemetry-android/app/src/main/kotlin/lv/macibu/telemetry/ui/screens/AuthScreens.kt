@@ -58,16 +58,16 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     CenterForm {
-        Text("Первый запуск", style = MaterialTheme.typography.headlineMedium)
-        Text("Создайте учётную запись администратора автошколы. Данные хранятся на устройстве в зашифрованном виде.", color = C.Muted)
-        Field(name, "Имя администратора", { name = it })
-        Field(login, "Логин", { login = it })
-        Field(pass, "Пароль (≥ 8 символов, буквы и цифры)", { pass = it }, password = true)
-        Field(pass2, "Повторите пароль", { pass2 = it }, password = true)
+        Text("First launch", style = MaterialTheme.typography.headlineMedium)
+        Text("Create the driving school administrator account. Data is stored encrypted on this device.", color = C.Muted)
+        Field(name, "Administrator name", { name = it })
+        Field(login, "Login", { login = it })
+        Field(pass, "Password (≥ 8 characters, letters and digits)", { pass = it }, password = true)
+        Field(pass2, "Repeat password", { pass2 = it }, password = true)
         error?.let { Text(it, color = C.Danger) }
-        BigButton("Создать", Modifier.fillMaxWidth()) {
-            if (pass != pass2) { error = "Пароли не совпадают"; return@BigButton }
-            scope.launch { error = container.sessions.createFirstAdmin(login, name.ifBlank { "Администратор" }, pass); if (error == null) onDone() }
+        BigButton("Create", Modifier.fillMaxWidth()) {
+            if (pass != pass2) { error = "Passwords do not match"; return@BigButton }
+            scope.launch { error = container.sessions.createFirstAdmin(login, name.ifBlank { "Administrator" }, pass); if (error == null) onDone() }
         }
     }
 }
@@ -81,11 +81,11 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     CenterForm {
         Text("Driving School Telemetry", style = MaterialTheme.typography.headlineMedium)
-        Text("Вход для администратора, инструктора или ученика", color = C.Muted)
-        Field(login, "Логин", { login = it })
-        Field(pass, "Пароль", { pass = it }, password = true)
+        Text("Sign in as administrator, instructor or student", color = C.Muted)
+        Field(login, "Login", { login = it })
+        Field(pass, "Password", { pass = it }, password = true)
         error?.let { Text(it, color = C.Danger) }
-        BigButton(if (busy) "Проверка…" else "Войти", Modifier.fillMaxWidth(), enabled = !busy) {
+        BigButton(if (busy) "Checking…" else "Sign in", Modifier.fillMaxWidth(), enabled = !busy) {
             busy = true
             scope.launch { error = container.sessions.login(login, pass); busy = false; if (error == null) { pass = ""; onDone() } }
         }

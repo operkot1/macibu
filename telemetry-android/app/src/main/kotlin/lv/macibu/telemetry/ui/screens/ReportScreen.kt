@@ -60,8 +60,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+private val dateFmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
 
 private fun eventColor(e: DrivingEvent) = when {
     e.review == ReviewStatus.JUSTIFIED -> C.Muted
@@ -84,15 +84,15 @@ fun ReportScreen(container: AppContainer, lessonId: String, onBack: () -> Unit, 
     }
     val d = details
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Отчёт о занятии", onBack) {
+        ScreenHeader("Lesson report", onBack) {
             if (d != null) {
-                SecondaryButton("Прогресс ученика") { onProgress(d.lesson.studentId) }
+                SecondaryButton("Student progress") { onProgress(d.lesson.studentId) }
                 SecondaryButton("PDF") {
                     scope.launch {
                         val f = withContext(Dispatchers.IO) { PdfExporter(ctx).export(d) }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
                         ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
-                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Отчёт PDF"))
+                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF report"))
                     }
                 }
             }
@@ -129,16 +129,16 @@ fun ReportBody(
                         Column(Modifier.weight(1f)) {
                             if (d.lesson.isDemo) DemoBadge()
                             Text(d.studentName, style = MaterialTheme.typography.headlineMedium)
-                            Text("${dateFmt.format(Date(d.lesson.startMs))} · инструктор ${d.instructorName} · ${d.carPlate ?: "без авто"}", color = C.Muted)
-                            if (d.lesson.recoveries > 0) Text("Запись восстанавливалась после сбоя: ${d.lesson.recoveries} раз(а)", color = C.Warn)
+                            Text("${dateFmt.format(Date(d.lesson.startMs))} · instructor ${d.instructorName} · ${d.carPlate ?: "no car"}", color = C.Muted)
+                            if (d.lesson.recoveries > 0) Text("Recording was recovered after a crash: ${d.lesson.recoveries} time(s)", color = C.Warn)
                         }
-                        ScoreCircle(r?.overallScore, 120.dp, "Общая оценка")
+                        ScoreCircle(r?.overallScore, 120.dp, "Overall score")
                     }
-                    if (r?.overallScore == null) Text(r?.overallInsufficientReason ?: "Недостаточно данных для анализа", color = C.Warn)
+                    if (r?.overallScore == null) Text(r?.overallInsufficientReason ?: "Insufficient data for analysis", color = C.Warn)
                     r?.confidenceNote?.let { Text(it, color = C.Muted, fontSize = 14.sp) }
                     if (r != null && !d.hasRawData) Text(
-                        "Занятие получено с сервера: сырые данные остались на устройстве, где оно записано. " +
-                            "Карта и графики недоступны, отметки событий меняются там же.",
+                        "Lesson received from the server: raw data stayed on the device that recorded it. " +
+                            "Map and charts are unavailable; event reviews can only be changed there.",
                         color = C.Muted, fontSize = 14.sp,
                     )
                 }
@@ -147,19 +147,19 @@ fun ReportBody(
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Stat("Длительность", fmtDuration(r.stats.durationS))
-                            Stat("Расстояние", fmtKm(r.stats.distanceM))
-                            Stat("Средняя скорость", r.stats.avgMovingSpeedKmh?.let { "%.0f км/ч".format(it) } ?: "—")
-                            Stat("Максимальная", r.stats.maxSpeedKmh?.let { "%.0f км/ч".format(it) } ?: "—")
-                            Stat("Событий", events.size.toString())
-                            Stat("Источник", if (r.stats.obdAvailable) "GPS+датчики+OBD2" else "GPS+датчики")
+                            Stat("Duration", fmtDuration(r.stats.durationS))
+                            Stat("Distance", fmtKm(r.stats.distanceM))
+                            Stat("Average speed", r.stats.avgMovingSpeedKmh?.let { "%.0f km/h".format(it) } ?: "—")
+                            Stat("Max speed", r.stats.maxSpeedKmh?.let { "%.0f km/h".format(it) } ?: "—")
+                            Stat("Events", events.size.toString())
+                            Stat("Source", if (r.stats.obdAvailable) "GPS+sensors+OBD2" else "GPS+sensors")
                         }
                     }
                 }
                 item { CategoriesCard(d) }
                 if (d.hasRawData) item {
                     Card(Modifier.fillMaxWidth()) {
-                        Text("Маршрут и события", style = MaterialTheme.typography.titleLarge)
+                        Text("Route and events", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(8.dp))
                         if (showMap) RouteMap(d.samples, events, cursor = moment?.sample, onEventClick = { setCursor((it.startMs + it.endMs) / 2) })
                     }
@@ -168,19 +168,19 @@ fun ReportBody(
                 if (d.hasRawData) item {
                     val markers = events.map { ChartMarker((it.startMs + it.endMs) / 2, eventColor(it)) }
                     Card(Modifier.fillMaxWidth()) {
-                        Text("Скорость, км/ч", style = MaterialTheme.typography.titleMedium)
+                        Text("Speed, km/h", style = MaterialTheme.typography.titleMedium)
                         TimeChart(d.samples.mapNotNull { s -> s.speedMps?.let { s.tMs to it * 3.6f } }, markers = markers, cursorMs = cursor, onSelect = { setCursor(it) })
                         Spacer(Modifier.height(10.dp))
-                        Text("Ускорение (+) и торможение (−), м/с²", style = MaterialTheme.typography.titleMedium)
+                        Text("Acceleration (+) and braking (−), m/s²", style = MaterialTheme.typography.titleMedium)
                         TimeChart(d.samples.mapNotNull { s -> s.longAccMps2?.let { s.tMs to it } }, color = C.Accent, symmetric = true,
                             markers = markers, cursorMs = cursor, thresholds = listOf(-3f, 2.5f), onSelect = { setCursor(it) })
                         Spacer(Modifier.height(10.dp))
-                        Text("Боковая перегрузка, м/с²", style = MaterialTheme.typography.titleMedium)
+                        Text("Lateral acceleration, m/s²", style = MaterialTheme.typography.titleMedium)
                         TimeChart(d.samples.mapNotNull { s -> s.latAccMps2?.let { s.tMs to it } }, color = C.Warn, symmetric = true,
                             markers = markers, cursorMs = cursor, thresholds = listOf(-3f, 3f), onSelect = { setCursor(it) })
                     }
                 }
-                item { Text("События (${events.size})", style = MaterialTheme.typography.titleLarge) }
+                item { Text("Events (${events.size})", style = MaterialTheme.typography.titleLarge) }
                 events.forEachIndexed { i, e ->
                     item(key = e.id) {
                         EventRow(i + 1, e, d.canEdit && d.hasRawData, onShow = { setCursor((e.startMs + e.endMs) / 2) }) { status -> onReview(e, status) }
@@ -188,9 +188,9 @@ fun ReportBody(
                 }
                 if (r.problemSegments.isNotEmpty()) item {
                     Card(Modifier.fillMaxWidth()) {
-                        Text("Самые проблемные участки", style = MaterialTheme.typography.titleLarge)
+                        Text("Most problematic segments", style = MaterialTheme.typography.titleLarge)
                         r.problemSegments.forEachIndexed { i, p ->
-                            Text("${i + 1}. ${p.summary} — −${p.totalPoints.toInt()} баллов", modifier = Modifier.clickable {
+                            Text("${i + 1}. ${p.summary} — −${p.totalPoints.toInt()} points", modifier = Modifier.clickable {
                                 events.firstOrNull { it.id == p.eventIds.first() }?.let { setCursor(it.startMs) }
                             }.padding(vertical = 6.dp))
                         }
@@ -198,16 +198,16 @@ fun ReportBody(
                 }
                 item {
                     Card(Modifier.fillMaxWidth()) {
-                        Text("Рекомендации на следующее занятие", style = MaterialTheme.typography.titleLarge)
+                        Text("Recommendations for the next lesson", style = MaterialTheme.typography.titleLarge)
                         r.recommendations.forEach { Text("• $it", modifier = Modifier.padding(vertical = 4.dp)) }
                     }
                 }
                 if (d.comparison.any { it.previous != null }) item {
                     Card(Modifier.fillMaxWidth()) {
-                        Text("Сравнение с предыдущими занятиями", style = MaterialTheme.typography.titleLarge)
+                        Text("Comparison with previous lessons", style = MaterialTheme.typography.titleLarge)
                         d.comparison.forEach { c ->
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                Text(c.category?.titleRu ?: "Общая оценка", Modifier.weight(1f))
+                                Text(c.category?.title ?: "Overall score", Modifier.weight(1f))
                                 Text("${c.previous ?: "—"} → ${c.current ?: "—"}", Modifier.width(120.dp))
                                 val dlt = c.delta
                                 Text(dlt?.let { if (it >= 0) "+$it" else "$it" } ?: "", color = when { dlt == null -> C.Muted; dlt >= 0 -> C.Accent; else -> C.Danger }, modifier = Modifier.width(60.dp))
@@ -227,24 +227,24 @@ private fun CategoriesCard(d: LessonDetails) {
     val r = d.report ?: return
     var expanded by remember { mutableStateOf<Int?>(null) }
     Card(Modifier.fillMaxWidth()) {
-        Text("Оценки по категориям", style = MaterialTheme.typography.titleLarge)
-        Text("Нажмите на категорию, чтобы увидеть, за что сняты баллы", color = C.Muted, fontSize = 14.sp)
+        Text("Category scores", style = MaterialTheme.typography.titleLarge)
+        Text("Tap a category to see why points were deducted", color = C.Muted, fontSize = 14.sp)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             r.categories.forEachIndexed { i, c ->
                 Column(Modifier.clickable { expanded = if (expanded == i) null else i }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    ScoreCircle(c.score, 76.dp, c.category.titleRu)
+                    ScoreCircle(c.score, 76.dp, c.category.title)
                 }
             }
         }
         expanded?.let { i ->
             val c = r.categories[i]
             Spacer(Modifier.height(10.dp))
-            Text(c.category.titleRu + ": " + (c.score?.let { "$it из 100" } ?: "не оценивается"), fontWeight = FontWeight.SemiBold)
+            Text(c.category.title + ": " + (c.score?.let { "$it of 100" } ?: "not scored"), fontWeight = FontWeight.SemiBold)
             c.insufficientDataReason?.let { Text(it, color = C.Warn) }
-            if (c.deductions.isEmpty()) Text("Баллы не снимались.", color = C.Accent)
+            if (c.deductions.isEmpty()) Text("No points deducted.", color = C.Accent)
             c.deductions.forEach { dd ->
-                Text((if (dd.waived) "не учтено · " else "−%.0f · ".format(dd.points)) + dd.reason, color = if (dd.waived) C.Muted else C.Text,
+                Text((if (dd.waived) "not counted · " else "−%.0f · ".format(dd.points)) + dd.reason, color = if (dd.waived) C.Muted else C.Text,
                     modifier = Modifier.padding(vertical = 3.dp))
             }
         }
@@ -257,21 +257,21 @@ private fun MomentCard(d: LessonDetails, cursor: Long?, moment: lv.macibu.teleme
     val t0 = d.samples.first().tMs
     val t1 = d.samples.last().tMs
     Card(Modifier.fillMaxWidth()) {
-        Text("Момент поездки", style = MaterialTheme.typography.titleLarge)
-        Text("Передвиньте ползунок или нажмите на график/событие", color = C.Muted, fontSize = 14.sp)
+        Text("Drive moment", style = MaterialTheme.typography.titleLarge)
+        Text("Move the slider or tap the chart/an event", color = C.Muted, fontSize = 14.sp)
         Slider(value = ((cursor ?: t0) - t0).toFloat(), onValueChange = { onCursor(t0 + it.toLong()) }, valueRange = 0f..(t1 - t0).toFloat().coerceAtLeast(1f))
         val m = moment ?: return@Card
         val s = m.sample
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Stat("Время", "${timeFmt.format(Date(s.tMs))} (+${fmtDuration((s.tMs - t0) / 1000)})")
-            Stat("Скорость", s.speedMps?.let { "%.0f км/ч".format(it * 3.6f) } ?: "нет данных")
-            Stat("Продольное", s.longAccMps2?.let { "%.1f м/с²".format(it + 0f) } ?: "—")
-            Stat("Боковое", s.latAccMps2?.let { "%.1f м/с²".format(it + 0f) } ?: "—")
-            Stat("Обороты", s.rpm?.toString() ?: "—")
-            Stat("Ограничение", s.speedLimitKmh?.let { "$it км/ч" } ?: "не задано")
+            Stat("Time", "${timeFmt.format(Date(s.tMs))} (+${fmtDuration((s.tMs - t0) / 1000)})")
+            Stat("Speed", s.speedMps?.let { "%.0f km/h".format(it * 3.6f) } ?: "no data")
+            Stat("Longitudinal", s.longAccMps2?.let { "%.1f m/s²".format(Locale.US, if (kotlin.math.abs(it) < 0.05f) 0f else it) } ?: "—")
+            Stat("Lateral", s.latAccMps2?.let { "%.1f m/s²".format(Locale.US, if (kotlin.math.abs(it) < 0.05f) 0f else it) } ?: "—")
+            Stat("RPM", s.rpm?.toString() ?: "—")
+            Stat("Speed limit", s.speedLimitKmh?.let { "$it km/h" } ?: "not set")
         }
-        if (m.activeEvents.isEmpty()) Text("В этот момент событий не было.", color = C.Muted)
-        m.activeEvents.forEach { Text("${it.type.titleRu}: ${it.description}", color = eventColor(it)) }
+        if (m.activeEvents.isEmpty()) Text("No events at this moment.", color = C.Muted)
+        m.activeEvents.forEach { Text("${it.type.title}: ${it.description}", color = eventColor(it)) }
     }
 }
 
@@ -281,19 +281,19 @@ private fun EventRow(n: Int, e: DrivingEvent, canEdit: Boolean, onShow: () -> Un
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$n", fontSize = 22.sp, color = eventColor(e), modifier = Modifier.width(40.dp))
             Column(Modifier.weight(1f)) {
-                Text("${e.type.titleRu} · ${e.severity.titleRu} · ${timeFmt.format(Date(e.startMs))}", fontWeight = FontWeight.SemiBold, color = eventColor(e))
+                Text("${e.type.title} · ${e.severity.title} · ${timeFmt.format(Date(e.startMs))}", fontWeight = FontWeight.SemiBold, color = eventColor(e))
                 Text(e.description, fontSize = 15.sp)
                 val status = when {
-                    e.review == ReviewStatus.JUSTIFIED -> "Инструктор: оправдано, баллы не снимаются"
-                    e.review == ReviewStatus.CONFIRMED -> "Инструктор: подтверждено как ошибка"
-                    e.needsReview -> "Ожидает оценки инструктора"
+                    e.review == ReviewStatus.JUSTIFIED -> "Instructor: justified, no points deducted"
+                    e.review == ReviewStatus.CONFIRMED -> "Instructor: confirmed as a mistake"
+                    e.needsReview -> "Awaiting instructor review"
                     else -> null
                 }
                 status?.let { Text(it, color = C.Muted, fontSize = 14.sp) }
             }
             if (canEdit) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SecondaryButton("Оправдано") { onReview(if (e.review == ReviewStatus.JUSTIFIED) ReviewStatus.AUTO else ReviewStatus.JUSTIFIED) }
-                SecondaryButton("Ошибка") { onReview(if (e.review == ReviewStatus.CONFIRMED) ReviewStatus.AUTO else ReviewStatus.CONFIRMED) }
+                SecondaryButton("Justified") { onReview(if (e.review == ReviewStatus.JUSTIFIED) ReviewStatus.AUTO else ReviewStatus.JUSTIFIED) }
+                SecondaryButton("Mistake") { onReview(if (e.review == ReviewStatus.CONFIRMED) ReviewStatus.AUTO else ReviewStatus.CONFIRMED) }
             }
         }
     }
@@ -305,17 +305,17 @@ private fun InstructorCard(d: LessonDetails, onSave: (Int?, String?) -> Unit) {
     var comment by remember(d.lesson.id) { mutableStateOf(d.lesson.instructorComment ?: "") }
     var saved by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
-        Text("Оценка и комментарий инструктора", style = MaterialTheme.typography.titleLarge)
+        Text("Instructor grade and comment", style = MaterialTheme.typography.titleLarge)
         if (!d.canEdit) {
-            Text("Оценка инструктора: ${d.lesson.instructorGrade?.let { "$it / 100" } ?: "не выставлена"}")
-            Text(d.lesson.instructorComment ?: "Комментария нет", color = C.Muted)
+            Text("Instructor grade: ${d.lesson.instructorGrade?.let { "$it / 100" } ?: "not set"}")
+            Text(d.lesson.instructorComment ?: "No comment", color = C.Muted)
             return@Card
         }
-        Text("Автоматическая оценка не заменяет мнение инструктора — укажите свою.", color = C.Muted, fontSize = 14.sp)
-        OutlinedTextField(grade, { v -> grade = v.filter { it.isDigit() }.take(3); saved = false }, label = { Text("Оценка 0–100") }, singleLine = true)
-        OutlinedTextField(comment, { comment = it; saved = false }, label = { Text("Комментарий для ученика") }, modifier = Modifier.fillMaxWidth().height(140.dp))
+        Text("The automatic score does not replace the instructor's judgement — enter your own.", color = C.Muted, fontSize = 14.sp)
+        OutlinedTextField(grade, { v -> grade = v.filter { it.isDigit() }.take(3); saved = false }, label = { Text("Grade 0–100") }, singleLine = true)
+        OutlinedTextField(comment, { comment = it; saved = false }, label = { Text("Comment for the student") }, modifier = Modifier.fillMaxWidth().height(140.dp))
         Spacer(Modifier.height(8.dp))
-        BigButton(if (saved) "Сохранено" else "Сохранить", Modifier.fillMaxWidth()) {
+        BigButton(if (saved) "Saved" else "Save", Modifier.fillMaxWidth()) {
             onSave(grade.toIntOrNull(), comment); saved = true
         }
     }

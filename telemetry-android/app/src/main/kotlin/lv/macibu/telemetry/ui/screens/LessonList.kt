@@ -26,7 +26,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val df = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+private val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
 
 @Composable
 fun LessonRowCard(l: LessonRow, showStudent: Boolean = true, onClick: () -> Unit) {
@@ -41,12 +41,12 @@ fun LessonRowCard(l: LessonRow, showStudent: Boolean = true, onClick: () -> Unit
                 }
                 Text(
                     (if (showStudent) df.format(Date(l.startMs)) + " · " else "") +
-                        "${fmtDuration(l.durationS)} · ${fmtKm(l.distanceM)} · событий ${l.totalEvents}" +
-                        (l.carPlate?.let { " · $it" } ?: "") + (l.instructorName?.let { " · инстр. $it" } ?: ""),
+                        "${fmtDuration(l.durationS)} · ${fmtKm(l.distanceM)} · ${l.totalEvents} events" +
+                        (l.carPlate?.let { " · $it" } ?: "") + (l.instructorName?.let { " · instr. $it" } ?: ""),
                     color = C.Muted, fontSize = 15.sp,
                 )
-                if (l.status == LessonStatus.RECORDING) Text("Идёт запись", color = C.Danger)
-                l.instructorGrade?.let { Text("Оценка инструктора: $it", color = C.Blue, fontSize = 15.sp) }
+                if (l.status == LessonStatus.RECORDING) Text("Recording", color = C.Danger)
+                l.instructorGrade?.let { Text("Instructor grade: $it", color = C.Blue, fontSize = 15.sp) }
             }
         }
     }

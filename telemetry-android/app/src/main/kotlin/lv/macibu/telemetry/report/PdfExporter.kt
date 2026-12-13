@@ -39,51 +39,51 @@ class PdfExporter(private val context: Context) {
         pageNo = 0
         newPage()
         val r = d.report
-        val df = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
-        text("Отчёт о занятии" + if (d.lesson.isDemo) "  [ДЕМО — демонстрационные данные]" else "", title, 24f)
-        text("Ученик: ${d.studentName}    Инструктор: ${d.instructorName}    Автомобиль: ${d.carPlate ?: "—"}", body)
-        text("Дата: ${df.format(Date(d.lesson.startMs))}    Длительность: ${(d.lesson.durationS / 60)} мин", body, 18f)
+        val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
+        text("Lesson report" + if (d.lesson.isDemo) "  [DEMO — demonstration data]" else "", title, 24f)
+        text("Student: ${d.studentName}    Instructor: ${d.instructorName}    Car: ${d.carPlate ?: "—"}", body)
+        text("Date: ${df.format(Date(d.lesson.startMs))}    Duration: ${(d.lesson.durationS / 60)} min", body, 18f)
         if (r == null) {
-            text("Недостаточно данных для анализа.", h2)
+            text("Insufficient data for analysis.", h2)
         } else {
             val s = r.stats
-            text("Общая оценка: ${r.overallScore?.let { "$it / 100" } ?: "не выставлена — " + (r.overallInsufficientReason ?: "")}", h2, 18f)
-            d.lesson.instructorGrade?.let { text("Оценка инструктора: $it / 100", body) }
-            d.lesson.instructorComment?.let { wrap("Комментарий инструктора: $it", body) }
-            text("Расстояние: ${"%.2f".format(s.distanceM / 1000)} км   Средняя: ${s.avgMovingSpeedKmh?.toInt() ?: "—"} км/ч   " +
-                "Макс.: ${s.maxSpeedKmh?.toInt() ?: "—"} км/ч   Событий: ${r.events.size}", body, 16f)
-            r.confidenceNote?.let { wrap("Примечание о данных: $it", muted) }
+            text("Overall score: ${r.overallScore?.let { "$it / 100" } ?: "not given — " + (r.overallInsufficientReason ?: "")}", h2, 18f)
+            d.lesson.instructorGrade?.let { text("Instructor grade: $it / 100", body) }
+            d.lesson.instructorComment?.let { wrap("Instructor comment: $it", body) }
+            text("Distance: ${"%.2f".format(Locale.US, s.distanceM / 1000)} km   Average: ${s.avgMovingSpeedKmh?.toInt() ?: "—"} km/h   " +
+                "Max: ${s.maxSpeedKmh?.toInt() ?: "—"} km/h   Events: ${r.events.size}", body, 16f)
+            r.confidenceNote?.let { wrap("Data note: $it", muted) }
 
-            section("Оценки по категориям")
+            section("Category scores")
             for (c in r.categories) {
-                text("${c.category.titleRu}: ${c.score?.let { "$it/100" } ?: "нет оценки (${c.insufficientDataReason})"}", body)
-                c.deductions.forEach { dd -> wrap("   ${if (dd.waived) "не учтено" else "−${"%.0f".format(dd.points)}"}: ${dd.reason}", muted) }
+                text("${c.category.title}: ${c.score?.let { "$it/100" } ?: "not scored (${c.insufficientDataReason})"}", body)
+                c.deductions.forEach { dd -> wrap("   ${if (dd.waived) "not counted" else "−${"%.0f".format(dd.points)}"}: ${dd.reason}", muted) }
             }
 
             if (d.hasRawData) {
-                section("Скорость, км/ч")
+                section("Speed, km/h")
                 chart(d.samples) { it.speedMps?.times(3.6f) }
-                section("Продольное ускорение, м/с² (+разгон / −торможение)")
+                section("Longitudinal acceleration, m/s² (+accel / −braking)")
                 chart(d.samples, symmetric = true) { it.longAccMps2 }
-                section("Боковая перегрузка, м/с²")
+                section("Lateral acceleration, m/s²")
                 chart(d.samples, symmetric = true) { it.latAccMps2 }
-                section("Маршрут (красные точки — события)")
+                section("Route (red dots — events)")
                 route(d)
             } else {
-                wrap("Графики и маршрут не включены: занятие получено с сервера, сырые данные остались на устройстве, где оно записано.", muted)
+                wrap("Charts and route not included: the lesson was received from the server; raw data stayed on the device that recorded it.", muted)
             }
 
             if (r.problemSegments.isNotEmpty()) {
-                section("Проблемные участки")
-                r.problemSegments.forEachIndexed { i, p -> wrap("${i + 1}. ${"%.5f, %.5f".format(p.lat, p.lon)} — ${p.summary} (−${p.totalPoints.toInt()})", body) }
+                section("Problem segments")
+                r.problemSegments.forEachIndexed { i, p -> wrap("${i + 1}. ${"%.5f, %.5f".format(Locale.US, p.lat, p.lon)} — ${p.summary} (−${p.totalPoints.toInt()})", body) }
             }
-            section("Рекомендации на следующее занятие")
+            section("Recommendations for the next lesson")
             r.recommendations.forEach { wrap("• $it", body) }
             if (d.comparison.isNotEmpty()) {
-                section("Сравнение с предыдущими занятиями")
+                section("Comparison with previous lessons")
                 d.comparison.forEach { c ->
-                    text("${c.category?.titleRu ?: "Общая"}: сейчас ${c.current ?: "—"}, прошлое ${c.previous ?: "—"}, " +
-                        "среднее за 3 — ${c.avgLast3?.toInt() ?: "—"}${c.delta?.let { if (it >= 0) "  (+$it)" else "  ($it)" } ?: ""}", body)
+                    text("${c.category?.title ?: "Overall"}: now ${c.current ?: "—"}, previous ${c.previous ?: "—"}, " +
+                        "last-3 average ${c.avgLast3?.toInt() ?: "—"}${c.delta?.let { if (it >= 0) "  (+$it)" else "  ($it)" } ?: ""}", body)
                 }
             }
         }
@@ -102,7 +102,7 @@ class PdfExporter(private val context: Context) {
         pageNo++
         page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
         y = margin
-        canvas.drawText("Driving School Telemetry — стр. $pageNo", margin, pageH - 20f, muted)
+        canvas.drawText("Driving School Telemetry — page $pageNo", margin, pageH - 20f, muted)
     }
 
     private fun finishPage() { page?.let { doc.finishPage(it) }; page = null }
@@ -135,7 +135,7 @@ class PdfExporter(private val context: Context) {
         val rect = RectF(margin, y, pageW - margin, y + h)
         canvas.drawRect(rect, grid)
         val vals = samples.mapNotNull { s -> f(s)?.let { s.tMs to it } }
-        if (vals.size < 2) { canvas.drawText("нет данных", rect.left + 6, rect.centerY(), muted); y += h + 10; return }
+        if (vals.size < 2) { canvas.drawText("no data", rect.left + 6, rect.centerY(), muted); y += h + 10; return }
         val t0 = vals.first().first.toFloat(); val t1 = vals.last().first.toFloat()
         var lo = vals.minOf { it.second }; var hi = vals.maxOf { it.second }
         if (symmetric) { val m = maxOf(kotlin.math.abs(lo), kotlin.math.abs(hi), 1f); lo = -m; hi = m } else { lo = minOf(lo, 0f); hi = maxOf(hi, 1f) }
@@ -161,7 +161,7 @@ class PdfExporter(private val context: Context) {
         ensure(h + 10)
         val rect = RectF(margin, y, pageW - margin, y + h)
         canvas.drawRect(rect, grid)
-        if (pts.size < 2) { canvas.drawText("нет GPS-данных", rect.left + 6, rect.centerY(), muted); y += h + 10; return }
+        if (pts.size < 2) { canvas.drawText("no GPS data", rect.left + 6, rect.centerY(), muted); y += h + 10; return }
         val latMin = pts.minOf { it.lat!! }; val latMax = pts.maxOf { it.lat!! }
         val lonMin = pts.minOf { it.lon!! }; val lonMax = pts.maxOf { it.lon!! }
         val k = kotlin.math.cos(Math.toRadians((latMin + latMax) / 2))
@@ -180,8 +180,8 @@ class PdfExporter(private val context: Context) {
         }
         y += h + 10
         d.report?.events?.forEachIndexed { i, e ->
-            wrap("${i + 1}. ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(e.startMs))} ${e.type.titleRu} (${e.severity.titleRu})" +
-                (if (e.needsReview) " — ожидает оценки" else "") + ": ${e.description}", muted)
+            wrap("${i + 1}. ${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(e.startMs))} ${e.type.title} (${e.severity.title})" +
+                (if (e.needsReview) " — awaiting review" else "") + ": ${e.description}", muted)
         }
     }
 }

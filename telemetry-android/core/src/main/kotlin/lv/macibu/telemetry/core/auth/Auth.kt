@@ -6,7 +6,7 @@ import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-enum class Role(val titleRu: String) { ADMIN("Администратор"), INSTRUCTOR("Инструктор"), STUDENT("Ученик") }
+enum class Role(val title: String) { ADMIN("Administrator"), INSTRUCTOR("Instructor"), STUDENT("Student") }
 
 enum class Permission {
     MANAGE_USERS, MANAGE_CARS, VIEW_SCHOOL_STATS, VIEW_ALL_LESSONS,
@@ -79,8 +79,8 @@ object PasswordHasher {
 
     /** Minimal password policy: ≥ 8 chars, letters and digits. */
     fun policyError(password: String): String? = when {
-        password.length < 8 -> "Пароль должен быть не короче 8 символов"
-        password.none { it.isDigit() } || password.none { it.isLetter() } -> "Пароль должен содержать буквы и цифры"
+        password.length < 8 -> "Password must be at least 8 characters"
+        password.none { it.isDigit() } || password.none { it.isLetter() } -> "Password must contain letters and digits"
         else -> null
     }
 }

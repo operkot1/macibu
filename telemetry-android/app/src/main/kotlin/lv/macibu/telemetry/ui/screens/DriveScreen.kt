@@ -77,7 +77,7 @@ import lv.macibu.telemetry.ui.theme.Digits
 
 private val LIMITS = listOf<Int?>(null, 30, 50, 70, 90, 110)
 
-private enum class Panel2(val title: String) { MAP("Карта"), CHART("График"), SCORE("Оценка"), EVENTS("События") }
+private enum class Panel2(val title: String) { MAP("Map"), CHART("Chart"), SCORE("Score"), EVENTS("Events") }
 
 /**
  * The live dashboard for a landscape head unit. Main values (speed, limit, G-force, time) are readable
@@ -85,8 +85,8 @@ private enum class Panel2(val title: String) { MAP("Карта"), CHART("Гра�
  * driver. The only controls are for the instructor: speed-limit zone, the secondary panel tabs and a
  * long-press "finish" button (no accidental stops).
  *
- * Every number comes from the recording pipeline ([LiveBus]); missing sensors show "нет"/"—", never a
- * substituted value. Demo lessons are marked ДЕМО.
+ * Every number comes from the recording pipeline ([LiveBus]); missing sensors show "none"/"—", never a
+ * substituted value. Demo lessons are marked DEMO.
  */
 @Composable
 fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap: Boolean = true, onFinished: (String) -> Unit) {
@@ -112,21 +112,21 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         // No road signs and no red "over the limit" colour here: the student watches the road,
                         // not prompts on the screen. The limit is an instructor setting (bottom right).
                         BigValue(s.speedKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 120.sp else 150.sp)
-                        Caption("км/ч", size = if (compact) 18.sp else 22.sp)
+                        Caption("km/h", size = if (compact) 18.sp else 22.sp)
                     }
                 }
                 Panel(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("средняя")
+                            Caption("avg")
                             BigValue(s.live.avgMovingKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("макс.")
+                            Caption("max")
                             BigValue(s.live.maxKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp)
                         }
                         if (s.rpm != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("об/мин")
+                            Caption("rpm")
                             BigValue("${s.rpm}", if (compact) 28.sp else 34.sp)
                         }
                     }
@@ -136,16 +136,16 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
             Panel(Modifier.weight(0.39f).fillMaxHeight()) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Caption("Перегрузки, м/с²", size = 15.sp)
+                        Caption("G-forces, m/s²", size = 15.sp)
                         Caption(accelSourceText(s), color = qualityColor(s.live.quality.accelQuality), size = 14.sp)
                     }
                     val l = s.live
                     GForceIndicator(s.longAcc, s.latAcc, l.history, Peaks(l.peakAccel, l.peakBrake, l.peakLeft, l.peakRight),
                         Modifier.weight(1f, fill = true))
-                    IntensityScale("Разгон", s.longAcc?.coerceAtLeast(0f).takeIf { s.longAcc != null }, l.peakAccel, Modifier.fillMaxWidth(), compact = compact)
-                    IntensityScale("Торможение", s.longAcc?.let { (-it).coerceAtLeast(0f) }, l.peakBrake, Modifier.fillMaxWidth(), compact = compact)
-                    IntensityScale("Влево", s.latAcc?.coerceAtLeast(0f), l.peakLeft, Modifier.fillMaxWidth(), compact = compact)
-                    IntensityScale("Вправо", s.latAcc?.let { (-it).coerceAtLeast(0f) }, l.peakRight, Modifier.fillMaxWidth(), compact = compact)
+                    IntensityScale(if (compact) "Accel" else "Acceleration", s.longAcc?.coerceAtLeast(0f).takeIf { s.longAcc != null }, l.peakAccel, Modifier.fillMaxWidth(), compact = compact)
+                    IntensityScale("Braking", s.longAcc?.let { (-it).coerceAtLeast(0f) }, l.peakBrake, Modifier.fillMaxWidth(), compact = compact)
+                    IntensityScale("Left", s.latAcc?.coerceAtLeast(0f), l.peakLeft, Modifier.fillMaxWidth(), compact = compact)
+                    IntensityScale("Right", s.latAcc?.let { (-it).coerceAtLeast(0f) }, l.peakRight, Modifier.fillMaxWidth(), compact = compact)
                 }
             }
             // RIGHT: lesson, statuses, people, secondary panel, finish.
@@ -155,8 +155,8 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
                             val recColor = if (s.status == RecStatus.RECORDING) C.Danger else C.Warn
                             if (compact || s.status != RecStatus.RECORDING) Box(Modifier.size(16.dp).background(recColor, CircleShape))
-                            else StatusChip("ЗАПИСЬ", recColor)
-                            if (s.status == RecStatus.FINISHING) Caption("Анализ…", color = C.Warn)
+                            else StatusChip("REC", recColor)
+                            if (s.status == RecStatus.FINISHING) Caption("Analyzing…", color = C.Warn)
                             BigValue(fmtDuration(s.elapsedS), if (compact) 28.sp else 36.sp)
                             Spacer(Modifier.weight(1f))
                             BigValue(fmtKm(s.distanceM), if (compact) 20.sp else 26.sp, weight = FontWeight.SemiBold)
@@ -165,11 +165,11 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         val lw = if (compact) 64.dp else 74.dp
                         StatusRow("GPS", gpsLabel(s), gpsColor(s), vs, lw)
                         StatusRow("OBD2", obdLabel(s), obdColor(s), vs, lw)
-                        StatusRow("Датчики", sensorsLabel(s), sensorsColor(s), vs, lw)
+                        StatusRow("Sensors", sensorsLabel(s), sensorsColor(s), vs, lw)
                         QualityLine(s)
                         Caption(peopleLine(s), color = C.Text, size = if (compact) 14.sp else 15.sp)
                         if (!(compact && s.calibration == CalibrationPhase.COMPLETE)) CalibrationLine(s)
-                        s.recoveredGapS?.let { Caption("Запись восстановлена после перерыва $it с", color = C.Warn) }
+                        s.recoveredGapS?.let { Caption("Recording resumed after a $it s gap", color = C.Warn) }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -180,7 +180,7 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         Panel2.MAP -> MapPanel(s, showMap)
                         Panel2.CHART -> Column {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Caption("— продольное", color = C.Accent); Caption("— боковое", color = C.Warn); Caption("30 с")
+                                Caption("— longitudinal", color = C.Accent); Caption("— lateral", color = C.Warn); Caption("30 s")
                             }
                             LiveAccelChart(s.live.history, 30_000, Modifier.fillMaxWidth().weight(1f))
                         }
@@ -207,28 +207,28 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
 private fun MapPanel(s: LiveState, showMap: Boolean) {
     val route = s.live.route
     if (route.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Caption("Маршрут появится после первых GPS-координат", size = 15.sp) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Caption("The route appears after the first GPS fix", size = 15.sp) }
         return
     }
     Column {
         if (showMap) LiveMap(route, route.last(), s.preview?.events ?: emptyList(), Modifier.fillMaxWidth().weight(1f))
         else Box(Modifier.fillMaxWidth().weight(1f).background(C.Surface2))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-            Caption("● торможение", color = C.Danger, size = 13.sp)
-            Caption("● разгон", color = C.Warn, size = 13.sp)
-            Caption("● манёвр", color = C.Blue, size = 13.sp)
-            Caption("● проверить", color = C.Demo, size = 13.sp)
+            Caption("● braking", color = C.Danger, size = 13.sp)
+            Caption("● acceleration", color = C.Warn, size = 13.sp)
+            Caption("● maneuver", color = C.Blue, size = 13.sp)
+            Caption("● review", color = C.Demo, size = 13.sp)
         }
     }
 }
 
-/** Category, full title, short title for small screens (header then says "плавность"). */
+/** Category, full title, short title for small screens (header then says "smoothness"). */
 private val SCORE_ROWS = listOf(
-    Triple(ScoreCategory.ACCELERATION, "Плавность разгона", "Разгон"),
-    Triple(ScoreCategory.BRAKING, "Плавность торможения", "Торможение"),
-    Triple(ScoreCategory.CORNERING, "Плавность поворотов", "Повороты"),
-    Triple(ScoreCategory.STABILITY, "Стабильность скорости", "Скорость"),
-    Triple(ScoreCategory.MANEUVERS, "Плавность манёвров", "Манёвры"),
+    Triple(ScoreCategory.ACCELERATION, "Acceleration smoothness", "Accel"),
+    Triple(ScoreCategory.BRAKING, "Braking smoothness", "Braking"),
+    Triple(ScoreCategory.CORNERING, "Cornering smoothness", "Corners"),
+    Triple(ScoreCategory.STABILITY, "Speed stability", "Speed"),
+    Triple(ScoreCategory.MANEUVERS, "Maneuver smoothness", "Maneuvers"),
 )
 
 @Composable
@@ -236,12 +236,12 @@ private fun ScorePanel(s: LiveState, compact: Boolean) {
     val p = s.preview
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Caption(if (compact) "Плавность · предв." else "Предварительно", size = 14.sp)
+            Caption(if (compact) "Smoothness · prelim." else "Preliminary", size = 14.sp)
             Spacer(Modifier.weight(1f))
-            Caption("итог")
+            Caption("overall")
             BigValue(p?.overallScore?.toString() ?: "—", if (compact) 22.sp else 26.sp, C.score(p?.overallScore))
         }
-        if (p == null) { Caption("Оценка появится через ~15 с записи", size = 15.sp); return@Column }
+        if (p == null) { Caption("Score appears after ~15 s of recording", size = 15.sp); return@Column }
         SCORE_ROWS.forEach { (cat, title, short) ->
             val c = p.category(cat)
             ScoreBar(if (compact) short else title, c?.score, c?.insufficientDataReason, compact)
@@ -252,17 +252,17 @@ private fun ScorePanel(s: LiveState, compact: Boolean) {
 @Composable
 private fun EventsPanel(s: LiveState) {
     val events = s.preview?.events?.asReversed() ?: emptyList()
-    if (s.preview == null) { Caption("События появятся через ~15 с записи", size = 15.sp); return }
-    if (events.isEmpty()) { Caption("Событий пока нет", size = 16.sp); return }
+    if (s.preview == null) { Caption("Events appear after ~15 s of recording", size = 15.sp); return }
+    if (events.isEmpty()) { Caption("No events yet", size = 16.sp); return }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items(events, key = { it.id }) { e ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(fmtDuration(((e.startMs - s.startedAtMs) / 1000).coerceAtLeast(0)), fontFamily = Digits, fontSize = 17.sp, color = C.Muted)
                 Box(Modifier.size(12.dp).background(eventKindColor(e), CircleShape))
-                Text(e.type.titleRu, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(e.type.title, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 // Strong braking is never called an error automatically: the instructor decides after the lesson.
-                if (e.needsReview) Caption("проверить", color = C.Demo)
-                else Caption(e.severity.titleRu, color = if (e.severity >= Severity.HIGH) C.Danger else C.Warn)
+                if (e.needsReview) Caption("review", color = C.Demo)
+                else Caption(e.severity.title, color = if (e.severity >= Severity.HIGH) C.Danger else C.Warn)
             }
         }
     }
@@ -274,26 +274,26 @@ private fun QualityLine(s: LiveState) {
     val q = s.live.quality
     // Wraps to a second line on narrow screens instead of cutting words off.
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Caption("скорость: ${qualityWord(q.speedQuality)}", color = qualityColor(q.speedQuality))
-        Caption("ускорения: ${qualityWord(q.accelQuality)}", color = qualityColor(q.accelQuality))
-        Caption("повороты: ${qualityWord(q.lateralQuality)}", color = qualityColor(q.lateralQuality))
+        Caption("speed: ${qualityWord(q.speedQuality)}", color = qualityColor(q.speedQuality))
+        Caption("accel: ${qualityWord(q.accelQuality)}", color = qualityColor(q.accelQuality))
+        Caption("turns: ${qualityWord(q.lateralQuality)}", color = qualityColor(q.lateralQuality))
     }
 }
 
 private fun peopleLine(s: LiveState): String =
-    listOfNotNull(s.studentName?.let { "Ученик: $it" }, s.instructorName?.let { "инстр. $it" }).joinToString(" · ").ifBlank { "—" }
+    listOfNotNull(s.studentName?.let { "Student: $it" }, s.instructorName?.let { "instr. $it" }).joinToString(" · ").ifBlank { "—" }
 
 private fun accelSourceText(s: LiveState): String = when (s.live.quality.accelSource) {
-    AccelSource.IMU_CALIBRATED -> "датчики"
-    AccelSource.SPEED_DERIVED -> if (s.live.quality.speedSource == SpeedSource.OBD) "по скорости OBD2" else "по скорости GPS"
-    AccelSource.NONE -> "нет данных"
+    AccelSource.IMU_CALIBRATED -> "sensors"
+    AccelSource.SPEED_DERIVED -> if (s.live.quality.speedSource == SpeedSource.OBD) "from OBD2 speed" else "from GPS speed"
+    AccelSource.NONE -> "no data"
 }
 
 private fun sensorsLabel(s: LiveState): String = when {
-    s.isDemo -> "демо (симуляция)"
-    s.hasAccelerometer && s.hasGyroscope -> "акселерометр, гироскоп"
-    s.hasAccelerometer -> "акселерометр · гироскопа нет"
-    else -> "нет · только GPS"
+    s.isDemo -> "demo (simulated)"
+    s.hasAccelerometer && s.hasGyroscope -> "accelerometer, gyroscope"
+    s.hasAccelerometer -> "accelerometer · no gyro"
+    else -> "none · GPS only"
 }
 
 private fun sensorsColor(s: LiveState) = when {
@@ -306,11 +306,11 @@ private fun sensorsColor(s: LiveState) = when {
 @Composable
 private fun CalibrationLine(s: LiveState) {
     val (text, color) = when (s.calibration) {
-        CalibrationPhase.COMPLETE -> "Датчики откалиброваны" to C.Accent
-        CalibrationPhase.LEARNING_FORWARD -> "Калибровка направления: ${s.forwardSamples}/30 (продолжайте движение)" to C.Warn
-        CalibrationPhase.MEASURING_GRAVITY -> "Калибровка наклона: ${(s.gravityProgress * 100).toInt()}% — не двигайтесь" to C.Warn
-        CalibrationPhase.WAITING_FOR_STOP -> "Калибровка начнётся при остановке" to C.Warn
-        CalibrationPhase.NO_ACCELEROMETER -> return // already shown in the "Датчики" line
+        CalibrationPhase.COMPLETE -> "Sensors calibrated" to C.Accent
+        CalibrationPhase.LEARNING_FORWARD -> "Direction calibration: ${s.forwardSamples}/30 (keep driving)" to C.Warn
+        CalibrationPhase.MEASURING_GRAVITY -> "Tilt calibration: ${(s.gravityProgress * 100).toInt()}% — stay still" to C.Warn
+        CalibrationPhase.WAITING_FOR_STOP -> "Calibration starts at the next stop" to C.Warn
+        CalibrationPhase.NO_ACCELEROMETER -> return // already shown in the "Sensors" line
     }
     Caption(text, color = color)
 }
@@ -342,14 +342,14 @@ private fun HoldToStop(height: androidx.compose.ui.unit.Dp, compact: Boolean, on
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (progress > 0f) "Удерживайте…" else "Завершить", fontSize = if (compact) 20.sp else 22.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White)
-            if (progress == 0f) Text("удерживать 1,5 с", fontSize = 13.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
+            Text(if (progress > 0f) "Hold…" else "Finish", fontSize = if (compact) 20.sp else 22.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White)
+            if (progress == 0f) Text("hold 1.5 s", fontSize = 13.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
         }
     }
 }
 
 /**
- * Instructor control: the speed-limit zone used for the "Скоростной режим" score. Deliberately plain
+ * Instructor control: the speed-limit zone used for the "Speed compliance" score. Deliberately plain
  * (no road-sign look) and placed next to the finish button, away from the student's line of sight.
  */
 @Composable
@@ -358,16 +358,16 @@ private fun ZoneButton(limit: Int?, height: androidx.compose.ui.unit.Dp, modifie
         modifier.height(height).background(C.Surface, RoundedCornerShape(16.dp)).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Caption("зона", size = 13.sp)
+        Caption("Limit", size = 13.sp)
         Text(limit?.let { "$it" } ?: "—", fontSize = 22.sp, fontFamily = Digits, fontWeight = FontWeight.SemiBold, color = C.Muted, maxLines = 1)
     }
 }
 
 private fun gpsLabel(s: LiveState) = when {
-    s.gpsFixAgeS == null -> "поиск спутников"
-    s.gpsFixAgeS > 3 -> "сигнал потерян ${s.gpsFixAgeS} с"
-    else -> "±${s.gpsAccuracyM?.toInt() ?: "?"} м" +
-        (s.live.quality.gpsHz?.let { " · %.0f Гц".format(it) } ?: "") + (s.satellitesUsed?.let { " · $it спутн." } ?: "")
+    s.gpsFixAgeS == null -> "searching satellites"
+    s.gpsFixAgeS > 3 -> "signal lost ${s.gpsFixAgeS} s"
+    else -> "±${s.gpsAccuracyM?.toInt() ?: "?"} m" +
+        (s.live.quality.gpsHz?.let { " · %.0f Hz".format(it) } ?: "") + (s.satellitesUsed?.let { " · $it sats" } ?: "")
 }
 private fun gpsColor(s: LiveState) = when {
     s.gpsFixAgeS == null || s.gpsFixAgeS > 3 -> C.Danger
@@ -375,13 +375,13 @@ private fun gpsColor(s: LiveState) = when {
     else -> C.Accent
 }
 private fun obdLabel(s: LiveState) = when {
-    s.isDemo -> "демо"
-    !s.obdConfigured -> "не подключён"
+    s.isDemo -> "demo"
+    !s.obdConfigured -> "not connected"
     else -> when (s.obd) {
-        ObdState.READY -> "подключён"
-        ObdState.CONNECTING, ObdState.INITIALIZING -> "подключение…"
-        ObdState.NO_ECU -> "нет ответа ЭБУ"
-        else -> "ошибка, переподключение"
+        ObdState.READY -> "connected"
+        ObdState.CONNECTING, ObdState.INITIALIZING -> "connecting…"
+        ObdState.NO_ECU -> "no ECU response"
+        else -> "error, reconnecting"
     }
 }
 private fun obdColor(s: LiveState) = when {

@@ -36,7 +36,7 @@ import java.io.File
 
 /**
  * Renders key screens with Robolectric native graphics and writes PNGs to build/screenshots —
- * a visual check of the UI without a device. Data comes from the demo pipeline (marked ДЕМО).
+ * a visual check of the UI without a device. Data comes from the demo pipeline (marked DEMO).
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -73,7 +73,7 @@ class ScreenshotTest {
             obd = if (gpsOnly) ObdState.DISCONNECTED else ObdState.READY, obdConfigured = !gpsOnly,
             calibration = if (gpsOnly) CalibrationPhase.NO_ACCELEROMETER else CalibrationPhase.COMPLETE, speedLimitKmh = 50,
             live = snap, preview = LiveTelemetry.preview(samples, last.tMs),
-            studentName = "Анна Берзиня", instructorName = "Иван Петров", carPlate = "AB-1234",
+            studentName = "Anna Bērziņa", instructorName = "Ivan Petrov", carPlate = "AB-1234",
             hasAccelerometer = !gpsOnly, hasGyroscope = !gpsOnly,
         )
     }
@@ -94,17 +94,17 @@ class ScreenshotTest {
     }
 
     @Test fun driveDashboard() = dashboard("01-drive", gpsOnly = false)
-    @Test fun driveDashboardScore() = dashboard("01b-drive-score", gpsOnly = false, tab = "Оценка")
-    @Test fun driveDashboardEvents() = dashboard("01c-drive-events", gpsOnly = false, tab = "События")
-    @Test fun driveDashboardChart() = dashboard("01d-drive-chart", gpsOnly = false, tab = "График")
+    @Test fun driveDashboardScore() = dashboard("01b-drive-score", gpsOnly = false, tab = "Score")
+    @Test fun driveDashboardEvents() = dashboard("01c-drive-events", gpsOnly = false, tab = "Events")
+    @Test fun driveDashboardChart() = dashboard("01d-drive-chart", gpsOnly = false, tab = "Chart")
 
     /** Typical 9–10" head unit: 1024×600. */
     @Test @Config(qualifiers = "w1024dp-h600dp-land-mdpi")
-    fun driveDashboard1024() = dashboard("01e-drive-1024x600", gpsOnly = false, tab = "Оценка")
+    fun driveDashboard1024() = dashboard("01e-drive-1024x600", gpsOnly = false, tab = "Score")
 
     /** The tested head unit (Unisoc UMS512): no accelerometer, no gyroscope, no OBD2. 1280×720 @ 1.5 = 853×480 dp. */
     @Test @Config(qualifiers = "w853dp-h480dp-land-hdpi")
-    fun driveDashboardGpsOnlySmall() = dashboard("01f-drive-gps-only-853x480", gpsOnly = true, tab = "Оценка")
+    fun driveDashboardGpsOnlySmall() = dashboard("01f-drive-gps-only-853x480", gpsOnly = true, tab = "Score")
 
     @Test @Config(qualifiers = "w1280dp-h3000dp-mdpi")
     fun report() {
@@ -112,7 +112,7 @@ class ScreenshotTest {
         val r = TripAnalyzer().analyze(samples)
         val l = LessonEntity("demo", "s", "i", null, samples.first().tMs, samples.last().tMs, LessonStatus.FINISHED, isDemo = true,
             overallScore = r.overallScore, distanceM = r.stats.distanceM, durationS = r.stats.durationS, updatedAtMs = 0)
-        val d = LessonDetails(l, r, samples, "Анна Ученица", "Иван Инструктор", "AB-1234", LessonComparator.compare(r, emptyList()), canEdit = true)
+        val d = LessonDetails(l, r, samples, "Anna Bērziņa", "Ivan Petrov", "AB-1234", LessonComparator.compare(r, emptyList()), canEdit = true)
         compose.setContent {
             TelemetryTheme { Box(Modifier.fillMaxSize().background(C.Bg)) { ReportBody(d, samples[samples.size / 3].tMs, {}, { _, _ -> }, { _, _ -> }, showMap = false) } }
         }

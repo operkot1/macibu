@@ -53,9 +53,9 @@ import lv.macibu.telemetry.ui.theme.C
 @Composable
 fun AdminHome(container: AppContainer, nav: NavController) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Ученики", "Инструкторы", "Автомобили", "Статистика", "Занятия")
+    val tabs = listOf("Students", "Instructors", "Cars", "Statistics", "Lessons")
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Администратор: ${container.sessions.current().displayName}") { SecondaryButton("Настройки") { nav.navigate("settings") } }
+        ScreenHeader("Admin: ${container.sessions.current().displayName}") { SecondaryButton("Settings") { nav.navigate("settings") } }
         TabRow(selectedTabIndex = tab) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, fontSize = 18.sp) }) }
         }
@@ -67,7 +67,7 @@ fun AdminHome(container: AppContainer, nav: NavController) {
                 3 -> StatsTab(container)
                 4 -> {
                     val lessons by remember { container.lessons.observeVisible() }.collectAsState(emptyList())
-                    if (lessons.isEmpty()) EmptyHint("Занятий пока нет")
+                    if (lessons.isEmpty()) EmptyHint("No lessons yet")
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(lessons, key = { it.id }) { l -> LessonRowCard(l) { nav.navigate("report/${l.id}") } }
                     }
@@ -84,17 +84,17 @@ private fun UsersTab(container: AppContainer, role: Role, nav: NavController) {
     var editing by remember { mutableStateOf<UserEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigButton(if (role == Role.STUDENT) "Добавить ученика" else "Добавить инструктора", Modifier.fillMaxWidth()) { creating = true }
-        if (users.isEmpty()) EmptyHint("Список пуст")
+        BigButton(if (role == Role.STUDENT) "Add student" else "Add instructor", Modifier.fillMaxWidth()) { creating = true }
+        if (users.isEmpty()) EmptyHint("The list is empty")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(users, key = { it.id }) { u ->
                 Card(Modifier.fillMaxWidth().clickable { editing = u }, padding = 14.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(u.displayName + if (!u.active) " (отключён)" else "", fontSize = 20.sp, color = if (u.active) C.Text else C.Muted)
-                            Text("логин: ${u.login}" + (u.instructorId?.let { iid -> " · инструктор: ${instructors.firstOrNull { it.id == iid }?.displayName ?: "—"}" } ?: ""), color = C.Muted)
+                            Text(u.displayName + if (!u.active) " (disabled)" else "", fontSize = 20.sp, color = if (u.active) C.Text else C.Muted)
+                            Text("login: ${u.login}" + (u.instructorId?.let { iid -> " · instructor: ${instructors.firstOrNull { it.id == iid }?.displayName ?: "—"}" } ?: ""), color = C.Muted)
                         }
-                        if (role == Role.STUDENT) SecondaryButton("Прогресс") { nav.navigate("progress/${u.id}") }
+                        if (role == Role.STUDENT) SecondaryButton("Progress") { nav.navigate("progress/${u.id}") }
                     }
                 }
             }
@@ -118,20 +118,20 @@ private fun UserDialog(container: AppContainer, role: Role, user: UserEntity?, i
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (user == null) "Новый: ${role.titleRu.lowercase()}" else user.displayName) },
+        title = { Text(if (user == null) "New ${role.title.lowercase()}" else user.displayName) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field(name, "Имя и фамилия", { name = it })
-                Field(login, "Логин", { login = it })
-                Field(phone, "Телефон (необязательно)", { phone = it })
-                Field(password, if (user == null) "Пароль" else "Новый пароль (пусто — не менять)", { password = it }, password = true)
+                Field(name, "Full name", { name = it })
+                Field(login, "Login", { login = it })
+                Field(phone, "Phone (optional)", { phone = it })
+                Field(password, if (user == null) "Password" else "New password (empty — keep current)", { password = it }, password = true)
                 if (role == Role.STUDENT) {
-                    Text("Инструктор:")
+                    Text("Instructor:")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         instructors.filter { it.active }.forEach { i -> FilterChip(instructorId == i.id, { instructorId = i.id }, label = { Text(i.displayName) }) }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(active, { active = it }); Text("Активен") }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(active, { active = it }); Text("Active") }
                 error?.let { Text(it, color = C.Danger) }
             }
         },
@@ -141,9 +141,9 @@ private fun UserDialog(container: AppContainer, role: Role, user: UserEntity?, i
                     error = container.users.save(user?.id, login, name, role, password.ifBlank { null }, instructorId, phone, active)
                     if (error == null) onClose()
                 }
-            }) { Text("Сохранить") }
+            }) { Text("Save") }
         },
-        dismissButton = { TextButton(onClose) { Text("Отмена") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }
 
@@ -153,12 +153,12 @@ private fun CarsTab(container: AppContainer) {
     var editing by remember { mutableStateOf<CarEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigButton("Добавить автомобиль", Modifier.fillMaxWidth()) { creating = true }
+        BigButton("Add car", Modifier.fillMaxWidth()) { creating = true }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(cars, key = { it.id }) { c ->
                 Card(Modifier.fillMaxWidth().clickable { editing = c }, padding = 14.dp) {
-                    Text("${c.plate} · ${c.model}" + if (!c.active) " (не используется)" else "", fontSize = 20.sp)
-                    Text(if (c.transmission == "auto") "Автомат" else "Механика", color = C.Muted)
+                    Text("${c.plate} · ${c.model}" + if (!c.active) " (not in use)" else "", fontSize = 20.sp)
+                    Text(if (c.transmission == "auto") "Automatic" else "Manual", color = C.Muted)
                 }
             }
         }
@@ -174,18 +174,18 @@ private fun CarsTab(container: AppContainer) {
         val close = { creating = false; editing = null }
         AlertDialog(
             onDismissRequest = close,
-            title = { Text(if (c == null) "Новый автомобиль" else c.plate) },
+            title = { Text(if (c == null) "New car" else c.plate) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field(plate, "Госномер", { plate = it })
-                    Field(model, "Модель", { model = it })
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(auto, { auto = it }); Text("Автоматическая КПП") }
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(active, { active = it }); Text("Используется") }
+                    Field(plate, "Plate", { plate = it })
+                    Field(model, "Model", { model = it })
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(auto, { auto = it }); Text("Automatic transmission") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(active, { active = it }); Text("In use") }
                     error?.let { Text(it, color = C.Danger) }
                 }
             },
-            confirmButton = { TextButton({ scope.launch { error = container.cars.save(c?.id, plate, model, if (auto) "auto" else "manual", active); if (error == null) close() } }) { Text("Сохранить") } },
-            dismissButton = { TextButton(close) { Text("Отмена") } },
+            confirmButton = { TextButton({ scope.launch { error = container.cars.save(c?.id, plate, model, if (auto) "auto" else "manual", active); if (error == null) close() } }) { Text("Save") } },
+            dismissButton = { TextButton(close) { Text("Cancel") } },
         )
     }
 }
@@ -202,35 +202,35 @@ private fun StatsTab(container: AppContainer) {
     val set = if (includeDemo) lessons else real
     val summaries = set.mapNotNull { l -> l.summaryJson?.let { AppJson.decodeFromString<LessonSummary>(it) }?.let { l to it } }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(includeDemo, { includeDemo = it }); Text("Учитывать демо-данные") }
+        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(includeDemo, { includeDemo = it }); Text("Include demo data") }
         Card(Modifier.fillMaxWidth()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Stat("Занятий", set.size.toString())
-                Stat("Пройдено", fmtKm(set.sumOf { it.distanceM }))
-                Stat("Часов вождения", "%.1f".format(set.sumOf { it.durationS } / 3600.0))
-                Stat("Средняя оценка", summaries.mapNotNull { it.second.overallScore }.takeIf { it.isNotEmpty() }?.average()?.let { "%.0f".format(it) } ?: "—")
-                Stat("Ошибок на 10 км", set.sumOf { it.distanceM }.takeIf { it > 500 }?.let { "%.1f".format(set.sumOf { l -> l.totalEvents } / (it / 10_000)) } ?: "—")
-                Stat("Учеников", users.count { it.role == Role.STUDENT.name && it.active }.toString())
+                Stat("Lessons", set.size.toString())
+                Stat("Distance", fmtKm(set.sumOf { it.distanceM }))
+                Stat("Driving hours", "%.1f".format(set.sumOf { it.durationS } / 3600.0))
+                Stat("Average score", summaries.mapNotNull { it.second.overallScore }.takeIf { it.isNotEmpty() }?.average()?.let { "%.0f".format(it) } ?: "—")
+                Stat("Mistakes per 10 km", set.sumOf { it.distanceM }.takeIf { it > 500 }?.let { "%.1f".format(set.sumOf { l -> l.totalEvents } / (it / 10_000)) } ?: "—")
+                Stat("Students", users.count { it.role == Role.STUDENT.name && it.active }.toString())
             }
         }
         Card(Modifier.fillMaxWidth()) {
-            Text("Инструкторы", style = MaterialTheme.typography.titleLarge)
+            Text("Instructors", style = MaterialTheme.typography.titleLarge)
             set.groupBy { it.instructorId }.forEach { (iid, ls) ->
                 val avg = ls.mapNotNull { it.overallScore }.takeIf { it.isNotEmpty() }?.average()
-                Text("${users.firstOrNull { it.id == iid }?.displayName ?: "—"}: занятий ${ls.size}, ${fmtKm(ls.sumOf { it.distanceM })}, средняя оценка учеников ${avg?.let { "%.0f".format(it) } ?: "—"}")
+                Text("${users.firstOrNull { it.id == iid }?.displayName ?: "—"}: ${ls.size} lessons, ${fmtKm(ls.sumOf { it.distanceM })}, avg student score ${avg?.let { "%.0f".format(it) } ?: "—"}")
             }
         }
         Card(Modifier.fillMaxWidth()) {
-            Text("Автопарк", style = MaterialTheme.typography.titleLarge)
+            Text("Fleet", style = MaterialTheme.typography.titleLarge)
             set.groupBy { it.carId }.forEach { (cid, ls) ->
-                Text("${cars.firstOrNull { it.id == cid }?.plate ?: "без авто"}: занятий ${ls.size}, ${fmtKm(ls.sumOf { it.distanceM })}, ${"%.1f".format(ls.sumOf { it.durationS } / 3600.0)} ч")
+                Text("${cars.firstOrNull { it.id == cid }?.plate ?: "no car"}: ${ls.size} lessons, ${fmtKm(ls.sumOf { it.distanceM })}, ${"%.1f".format(ls.sumOf { it.durationS } / 3600.0)} h")
             }
         }
         Card(Modifier.fillMaxWidth()) {
-            Text("Проблемные навыки по школе (средняя оценка категории)", style = MaterialTheme.typography.titleLarge)
+            Text("School-wide weak skills (average category score)", style = MaterialTheme.typography.titleLarge)
             ScoreCategory.entries.forEach { c ->
                 val vals = summaries.mapNotNull { it.second.categoryScores[c] }
-                Text("${c.titleRu}: ${if (vals.isEmpty()) "нет данных" else "%.0f (по %d занятиям)".format(vals.average(), vals.size)}")
+                Text("${c.title}: ${if (vals.isEmpty()) "no data" else "%.0f (%d lessons)".format(vals.average(), vals.size)}")
             }
         }
     }

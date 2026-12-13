@@ -47,11 +47,11 @@ class Scorer(private val cfg: AnalysisConfig = AnalysisConfig()) {
 
     private fun deductionFor(e: DrivingEvent): Deduction {
         val p = points(e.severity)
-        val base = "${e.type.titleRu} (${e.severity.titleRu}): ${e.description}"
+        val base = "${e.type.title} (${e.severity.title}): ${e.description}"
         return when {
-            e.review == ReviewStatus.JUSTIFIED -> Deduction(e.id, 0f, "$base — инструктор отметил как оправданное", waived = true)
+            e.review == ReviewStatus.JUSTIFIED -> Deduction(e.id, 0f, "$base — marked as justified by the instructor", waived = true)
             e.type == EventType.EMERGENCY_BRAKING && e.review == ReviewStatus.AUTO ->
-                Deduction(e.id, 0f, "$base — ожидает оценки инструктора", waived = true)
+                Deduction(e.id, 0f, "$base — awaiting instructor review", waived = true)
             else -> Deduction(e.id, p, base)
         }
     }
@@ -59,40 +59,40 @@ class Scorer(private val cfg: AnalysisConfig = AnalysisConfig()) {
     private fun continuousDeduction(cat: ScoreCategory, x: Exposure): Deduction? = when (cat) {
         ScoreCategory.STABILITY -> x.medianCruiseCv?.takeIf { it > 0.08f }?.let {
             val pts = ((it - 0.08f) * 100f).coerceAtMost(15f)
-            Deduction(null, pts, "Средние колебания скорости на ровных участках — ${(it * 100).roundToInt()}% (норма до 8%)")
+            Deduction(null, pts, "Average speed variation on steady stretches: ${(it * 100).roundToInt()}% (normal up to 8%)")
         }
         ScoreCategory.MANEUVERS -> x.lateralJerkRms?.takeIf { it > 1.0f }?.let {
             val pts = ((it - 1.0f) * 10f).coerceAtMost(15f)
-            Deduction(null, pts, "Резкость руления: боковой рывок ${"%.1f".format(java.util.Locale.US, it)} м/с³ (норма до 1.0)")
+            Deduction(null, pts, "Steering jerkiness: lateral jerk ${"%.1f".format(java.util.Locale.US, it)} m/s³ (normal up to 1.0)")
         }
         else -> null
     }
 
     private fun insufficientReason(cat: ScoreCategory, s: TripStats, x: Exposure): String? {
-        if (s.durationS < cfg.minTripDurationS) return "Поездка короче ${cfg.minTripDurationS / 60} мин"
-        if (s.distanceM < cfg.minTripDistanceM) return "Пройдено меньше ${(cfg.minTripDistanceM / 1000).toInt()} км"
+        if (s.durationS < cfg.minTripDurationS) return "Drive shorter than ${cfg.minTripDurationS / 60} min"
+        if (s.distanceM < cfg.minTripDistanceM) return "Less than ${(cfg.minTripDistanceM / 1000).toInt()} km driven"
         val accOk = s.accelCoverage >= cfg.minAccelCoverage
         return when (cat) {
             ScoreCategory.ACCELERATION -> when {
-                !accOk -> "Нет данных об ускорении на большей части поездки"
-                x.accelPhases < cfg.minAccelPhases -> "Слишком мало разгонов (${x.accelPhases})"
+                !accOk -> "No acceleration data for most of the drive"
+                x.accelPhases < cfg.minAccelPhases -> "Too few accelerations (${x.accelPhases})"
                 else -> null
             }
             ScoreCategory.BRAKING -> when {
-                !accOk -> "Нет данных об ускорении на большей части поездки"
-                x.brakePhases < cfg.minBrakePhases -> "Слишком мало торможений (${x.brakePhases})"
+                !accOk -> "No acceleration data for most of the drive"
+                x.brakePhases < cfg.minBrakePhases -> "Too few braking phases (${x.brakePhases})"
                 else -> null
             }
-            ScoreCategory.CORNERING -> if (x.turns < cfg.minTurns) "Слишком мало поворотов (${x.turns}) или нет гироскопа/GPS-курса" else null
-            ScoreCategory.STABILITY -> if (x.movingS < cfg.minMovingForStabilityS) "Слишком мало времени в движении" else null
+            ScoreCategory.CORNERING -> if (x.turns < cfg.minTurns) "Too few turns (${x.turns}) or no gyroscope/GPS heading" else null
+            ScoreCategory.STABILITY -> if (x.movingS < cfg.minMovingForStabilityS) "Too little time in motion" else null
             ScoreCategory.MANEUVERS -> when {
                 // Without a gyroscope/accelerometer lane changes are invisible: a "100" here would be invented.
-                x.lateralSensorShare < 0.5f -> "Перестроения не определяются без гироскопа или акселерометра (по GPS-курсу их не видно)"
-                x.lateralJerkRms == null && x.laneChanges == 0 -> "Нет данных о боковом движении"
+                x.lateralSensorShare < 0.5f -> "Lane changes cannot be detected without a gyroscope or accelerometer (GPS heading is too coarse)"
+                x.lateralJerkRms == null && x.laneChanges == 0 -> "No lateral motion data"
                 else -> null
             }
             ScoreCategory.SPEED_COMPLIANCE -> if (x.limitKnownMovingS < cfg.minLimitKnownMovingS)
-                "Инструктор не задавал ограничение скорости — скоростной режим не оценивается (данные не выдумываются)" else null
+                "The instructor did not set a speed limit, so speed compliance is not scored (no data is invented)" else null
         }
     }
 
@@ -103,8 +103,8 @@ class Scorer(private val cfg: AnalysisConfig = AnalysisConfig()) {
         )
         val available = cats.filter { it.score != null }
         if (available.size < 3) {
-            return Pair(null, "Недостаточно данных для общей оценки: оценено ${available.size} из ${cats.size} категорий " +
-                "(нужно минимум 3). Длительность ${stats.durationS / 60} мин, ${"%.1f".format(java.util.Locale.US, stats.distanceM / 1000)} км.")
+            return Pair(null, "Not enough data for an overall score: ${available.size} of ${cats.size} categories scored " +
+                "(at least 3 needed). Duration ${stats.durationS / 60} min, ${"%.1f".format(java.util.Locale.US, stats.distanceM / 1000)} km.")
         }
         val wSum = available.sumOf { weights.getValue(it.category) }
         var total = available.sumOf { it.score!! * weights.getValue(it.category) } / wSum

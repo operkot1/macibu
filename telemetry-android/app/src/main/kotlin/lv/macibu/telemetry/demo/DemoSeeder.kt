@@ -27,14 +27,14 @@ object DemoSeeder {
         val now = System.currentTimeMillis()
         val instructorId = if (session.role == Role.INSTRUCTOR) session.userId else {
             val existing = db.users().byLogin("demo.instructor")
-            existing?.id ?: UserEntity("demo-instructor", "demo.instructor", "Демо-инструктор (ДЕМО)", Role.INSTRUCTOR.name,
+            existing?.id ?: UserEntity("demo-instructor", "demo.instructor", "Demo instructor (DEMO)", Role.INSTRUCTOR.name,
                 PasswordHasher.hash(DEMO_STUDENT_PASSWORD.toCharArray()), createdAtMs = now, updatedAtMs = now, dirty = false).also { db.users().upsert(it) }.id
         }
         val student = db.users().byLogin(DEMO_STUDENT_LOGIN)
-            ?: UserEntity("demo-student", DEMO_STUDENT_LOGIN, "Демо-ученик (ДЕМО)", Role.STUDENT.name,
+            ?: UserEntity("demo-student", DEMO_STUDENT_LOGIN, "Demo student (DEMO)", Role.STUDENT.name,
                 PasswordHasher.hash(DEMO_STUDENT_PASSWORD.toCharArray()), instructorId, createdAtMs = now, updatedAtMs = now, dirty = false)
         db.users().upsert(student.copy(instructorId = instructorId))
-        db.cars().upsert(CarEntity("demo-car", "DEMO-01", "Демо-автомобиль", "manual", updatedAtMs = now, dirty = false))
+        db.cars().upsert(CarEntity("demo-car", "DEMO-01", "Demo car", "manual", updatedAtMs = now, dirty = false))
         c.lessons.deleteDemo()
 
         val day = 86_400_000L
@@ -47,7 +47,7 @@ object DemoSeeder {
             samples.chunked(2_000).forEach { c.lessons.appendSamples(l.id, it) }
             c.lessons.finish(l.id, trip.endMs)
         }
-        "Создано 8 демо-занятий для «${student.displayName}» (логин $DEMO_STUDENT_LOGIN, пароль $DEMO_STUDENT_PASSWORD)"
+        "Created 8 demo lessons for \"${student.displayName}\" (login $DEMO_STUDENT_LOGIN, password $DEMO_STUDENT_PASSWORD)"
     }
 
     /** Early lessons contain all mistakes of the standard script; later ones progressively fewer. */

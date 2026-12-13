@@ -59,7 +59,7 @@ fun InstructorHome(container: AppContainer, nav: NavController) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val sid = studentId ?: return@rememberLauncherForActivityResult
         if (!pendingDemo && res[Manifest.permission.ACCESS_FINE_LOCATION] == false) {
-            message = "Без доступа к геолокации запись невозможна. Разрешите доступ в настройках Android."
+            message = "Recording is impossible without location access. Allow it in Android settings."
             return@rememberLauncherForActivityResult
         }
         RecordingService.start(ctx, sid, session.userId, carId, pendingDemo)
@@ -67,12 +67,12 @@ fun InstructorHome(container: AppContainer, nav: NavController) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Инструктор: ${session.displayName}") { SecondaryButton("Настройки") { nav.navigate("settings") } }
+        ScreenHeader("Instructor: ${session.displayName}") { SecondaryButton("Settings") { nav.navigate("settings") } }
         Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("1. Ученик", style = MaterialTheme.typography.titleLarge)
+                Text("1. Student", style = MaterialTheme.typography.titleLarge)
                 Card(Modifier.fillMaxWidth().weight(1f), padding = 8.dp) {
-                    if (students.isEmpty()) EmptyHint("Нет назначенных учеников. Администратор назначает учеников инструктору.")
+                    if (students.isEmpty()) EmptyHint("No students assigned. The administrator assigns students to instructors.")
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(students, key = { it.id }) { s ->
                             val sel = s.id == studentId
@@ -84,22 +84,22 @@ fun InstructorHome(container: AppContainer, nav: NavController) {
                         }
                     }
                 }
-                Text("2. Автомобиль", style = MaterialTheme.typography.titleLarge)
+                Text("2. Car", style = MaterialTheme.typography.titleLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(cars.filter { it.active }, key = { it.id }) { c ->
                         FilterChip(selected = carId == c.id, onClick = { carId = c.id }, label = { Text("${c.plate} ${c.model}", fontSize = 18.sp, modifier = Modifier.padding(10.dp)) })
                     }
                 }
                 message?.let { Text(it, color = C.Danger) }
-                BigButton("Начать занятие", Modifier.fillMaxWidth(), enabled = studentId != null) { pendingDemo = false; launcher.launch(permissions) }
+                BigButton("Start lesson", Modifier.fillMaxWidth(), enabled = studentId != null) { pendingDemo = false; launcher.launch(permissions) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Демо-поездка (без авто)", Modifier.weight(1f), enabled = studentId != null) { pendingDemo = true; launcher.launch(permissions) }
-                    SecondaryButton("Прогресс ученика", Modifier.weight(1f), enabled = studentId != null) { nav.navigate("progress/$studentId") }
+                    SecondaryButton("Demo drive (no car)", Modifier.weight(1f), enabled = studentId != null) { pendingDemo = true; launcher.launch(permissions) }
+                    SecondaryButton("Student progress", Modifier.weight(1f), enabled = studentId != null) { nav.navigate("progress/$studentId") }
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Последние занятия", style = MaterialTheme.typography.titleLarge)
-                if (lessons.isEmpty()) EmptyHint("Занятий пока нет. Для проверки без автомобиля: «Демо-поездка» или Настройки → «Создать демо-историю».")
+                Text("Recent lessons", style = MaterialTheme.typography.titleLarge)
+                if (lessons.isEmpty()) EmptyHint("No lessons yet. To try it without a car: \"Demo drive\" or Settings → \"Create demo history\".")
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(lessons, key = { it.id }) { l -> LessonRowCard(l) { nav.navigate("report/${l.id}") } }
                 }

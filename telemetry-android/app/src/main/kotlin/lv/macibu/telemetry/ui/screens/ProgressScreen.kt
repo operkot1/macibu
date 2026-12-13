@@ -30,6 +30,7 @@ import lv.macibu.telemetry.ui.components.Card
 import lv.macibu.telemetry.ui.components.ProgressChart
 import lv.macibu.telemetry.ui.components.ScreenHeader
 import lv.macibu.telemetry.ui.theme.C
+import java.util.Locale
 
 @Composable
 fun ProgressScreen(container: AppContainer, studentId: String, onBack: () -> Unit, onLesson: (String) -> Unit) {
@@ -42,47 +43,47 @@ fun ProgressScreen(container: AppContainer, studentId: String, onBack: () -> Uni
     val progress = remember(summaries, period) { ProgressAnalyzer.build(summaries, period, System.currentTimeMillis()) }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Прогресс: $name", onBack)
+        ScreenHeader("Progress: $name", onBack)
         LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(Period.WEEK to "Неделя", Period.MONTH to "Месяц", Period.ALL to "Всё обучение (по неделям)").forEach { (p, t) ->
+                    listOf(Period.WEEK to "Week", Period.MONTH to "Month", Period.ALL to "All training (weekly)").forEach { (p, t) ->
                         FilterChip(selected = period == p, onClick = { period = p }, label = { Text(t) })
                     }
                 }
             }
             item {
                 Card(Modifier.fillMaxWidth()) {
-                    Text("Общая оценка", style = MaterialTheme.typography.titleLarge)
+                    Text("Overall score", style = MaterialTheme.typography.titleLarge)
                     val trend = progress.trendPerLesson
                     Text(
                         when {
-                            trend == null -> "Для тренда нужно минимум 3 оценённых занятия"
-                            trend > 0.5 -> "Тренд: +%.1f балла за занятие — прогресс".format(trend)
-                            trend < -0.5 -> "Тренд: %.1f балла за занятие — нужно внимание".format(trend)
-                            else -> "Тренд: стабильно"
+                            trend == null -> "A trend needs at least 3 scored lessons"
+                            trend > 0.5 -> "Trend: +%.1f points per lesson — improving".format(Locale.US, trend)
+                            trend < -0.5 -> "Trend: %.1f points per lesson — needs attention".format(Locale.US, trend)
+                            else -> "Trend: stable"
                         },
                         color = when { trend == null -> C.Muted; trend > 0.5 -> C.Accent; trend < -0.5 -> C.Danger; else -> C.Text },
                     )
                     ProgressChart(progress.overall.map { it.label to it.value })
-                    progress.weakestCategory?.let { Text("Слабое место сейчас: ${it.titleRu}", color = C.Warn) }
-                    progress.mostImproved?.let { Text("Больше всего улучшилось: ${it.titleRu}", color = C.Accent) }
+                    progress.weakestCategory?.let { Text("Current weak spot: ${it.title}", color = C.Warn) }
+                    progress.mostImproved?.let { Text("Most improved: ${it.title}", color = C.Accent) }
                 }
             }
             item {
                 Card(Modifier.fillMaxWidth()) {
-                    Text("Ошибок на 10 км (меньше — лучше)", style = MaterialTheme.typography.titleLarge)
+                    Text("Mistakes per 10 km (lower is better)", style = MaterialTheme.typography.titleLarge)
                     ProgressChart(progress.eventsPer10Km.map { it.label to it.value }, maxY = 1.0, color = C.Warn)
                 }
             }
             items(listOf(ScoreCategory.BRAKING, ScoreCategory.CORNERING, ScoreCategory.ACCELERATION, ScoreCategory.STABILITY, ScoreCategory.MANEUVERS, ScoreCategory.SPEED_COMPLIANCE)) { c ->
                 Card(Modifier.fillMaxWidth()) {
-                    Text("Динамика: ${c.titleRu}", style = MaterialTheme.typography.titleMedium)
+                    Text("Trend: ${c.title}", style = MaterialTheme.typography.titleMedium)
                     ProgressChart(progress.byCategory.getValue(c).map { it.label to it.value }, height = 140.dp, color = C.Blue)
                 }
             }
-            item { Text("Занятия", style = MaterialTheme.typography.titleLarge) }
-            if (rows.isEmpty()) item { EmptyHint("Занятий пока нет") }
+            item { Text("Lessons", style = MaterialTheme.typography.titleLarge) }
+            if (rows.isEmpty()) item { EmptyHint("No lessons yet") }
             items(rows, key = { it.id }) { LessonRowCard(it, showStudent = false) { onLesson(it.id) } }
         }
     }

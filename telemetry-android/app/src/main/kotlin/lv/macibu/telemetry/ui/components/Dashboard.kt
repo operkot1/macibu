@@ -57,10 +57,10 @@ fun qualityColor(q: QualityLevel): Color = when (q) {
 }
 
 fun qualityWord(q: QualityLevel): String = when (q) {
-    QualityLevel.GOOD -> "точно"
-    QualityLevel.LIMITED -> "приблизительно"
-    QualityLevel.POOR -> "грубо"
-    QualityLevel.NONE -> "нет данных"
+    QualityLevel.GOOD -> "accurate"
+    QualityLevel.LIMITED -> "approximate"
+    QualityLevel.POOR -> "rough"
+    QualityLevel.NONE -> "no data"
 }
 
 /** Dashboard panel: graphite surface, no decoration. */
@@ -141,7 +141,7 @@ fun IntensityScale(label: String, value: Float?, peak: Float?, modifier: Modifie
             peak?.let { p -> val x = p.coerceIn(0f, range) / range * size.width; drawLine(Color.White, Offset(x, -2f), Offset(x, size.height + 2f), 4f) }
         }
         Text(
-            value?.let { "%.1f".format(if (it > 0f) it else 0f) } ?: "—", // never "-0.0"
+            value?.let { "%.1f".format(java.util.Locale.US, if (it > 0f) it else 0f) } ?: "—", // never "-0.0"
             fontSize = if (compact) 20.sp else 24.sp, fontFamily = Digits, fontWeight = FontWeight.SemiBold,
             color = value?.let { intensityColor(it) } ?: C.Muted, modifier = Modifier.width(if (compact) 50.dp else 58.dp), maxLines = 1,
         )
@@ -189,7 +189,7 @@ fun StatusRow(label: String, value: String, color: Color, valueSize: TextUnit = 
     }
 }
 
-/** Score bar 0..100 for the training-quality block; null = "мало данных", never a made-up number. */
+/** Score bar 0..100 for the training-quality block; null = "not enough data", never a made-up number. */
 @Composable
 fun ScoreBar(label: String, score: Int?, reason: String?, compact: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,7 +203,7 @@ fun ScoreBar(label: String, score: Int?, reason: String?, compact: Boolean) {
             Text("$score", fontSize = if (compact) 20.sp else 22.sp, fontFamily = Digits, fontWeight = FontWeight.Bold, color = C.score(score),
                 modifier = Modifier.width(44.dp), maxLines = 1)
         } else {
-            Text(if (reason != null) "мало данных" else "—", fontSize = 15.sp, color = C.Muted, modifier = Modifier.weight(1f).padding(end = 4.dp), maxLines = 1)
+            Text(if (reason != null) "not enough data" else "—", fontSize = 15.sp, color = C.Muted, modifier = Modifier.weight(1f).padding(end = 4.dp), maxLines = 1)
         }
     }
 }

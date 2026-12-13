@@ -61,7 +61,7 @@ fun RouteMap(
             events.filter { it.lat != null && it.lon != null }.forEachIndexed { i, e ->
                 m.overlays += Marker(m).apply {
                     position = GeoPoint(e.lat!!, e.lon!!)
-                    title = "${i + 1}. ${e.type.titleRu}"
+                    title = "${i + 1}. ${e.type.title}"
                     snippet = e.description
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     icon?.setTint(
@@ -77,7 +77,7 @@ fun RouteMap(
             cursor?.let { c ->
                 if (c.lat != null && c.lon != null) m.overlays += Marker(m).apply {
                     position = GeoPoint(c.lat!!, c.lon!!)
-                    title = "Выбранный момент"
+                    title = "Selected moment"
                     icon?.setTint(AColor.WHITE)
                 }
             }

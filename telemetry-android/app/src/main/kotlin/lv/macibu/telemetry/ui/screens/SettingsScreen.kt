@@ -57,35 +57,35 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
     val syncStatus by container.settings.lastSyncStatus.collectAsState()
     val btLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         devices = if (ok) ObdManager.bondedDevices(ctx) else emptyList()
-        if (!ok) message = "Нет разрешения Bluetooth"
+        if (!ok) message = "No Bluetooth permission"
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Настройки", onBack) { SecondaryButton("Выйти") { onLogout() } }
+        ScreenHeader("Settings", onBack) { SecondaryButton("Sign out") { onLogout() } }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             message?.let { Text(it, color = C.Warn) }
             Card(Modifier.fillMaxWidth()) {
-                Text("Диагностика устройства", style = MaterialTheme.typography.titleLarge)
+                Text("Device diagnostics", style = MaterialTheme.typography.titleLarge)
                 Text("${caps.manufacturer} ${caps.model}, Android ${caps.release} (API ${caps.sdkInt})")
-                Text("Режим работы: ${caps.mode}", color = C.Accent)
-                Text("Акселерометр: ${caps.accelerometer ?: "НЕТ"}${caps.accelMaxHz?.let { ", до $it Гц" } ?: ""}")
-                Text("Гироскоп: ${caps.gyroscope ?: "НЕТ"}${caps.gyroMaxHz?.let { ", до $it Гц" } ?: ""}")
-                Text("GPS: ${if (caps.gpsProvider) "есть" else "НЕТ"} · Bluetooth: ${if (caps.bluetooth) "есть" else "НЕТ"}")
-                Text("Калибровка выполняется автоматически при первой остановке в каждой машине и сохраняется. Если магнитолу переустановили — нажмите «Сбросить калибровку».", color = C.Muted)
-                SecondaryButton("Сбросить калибровку всех машин") {
-                    scope.launch { container.db.calibrations().run { delete("default") }; message = "Калибровка будет выполнена заново при следующем занятии" }
+                Text("Mode: ${caps.mode}", color = C.Accent)
+                Text("Accelerometer: ${caps.accelerometer ?: "NONE"}${caps.accelMaxHz?.let { ", up to $it Hz" } ?: ""}")
+                Text("Gyroscope: ${caps.gyroscope ?: "NONE"}${caps.gyroMaxHz?.let { ", up to $it Hz" } ?: ""}")
+                Text("GPS: ${if (caps.gpsProvider) "yes" else "NONE"} · Bluetooth: ${if (caps.bluetooth) "yes" else "NONE"}")
+                Text("Calibration runs automatically at the first stop in each car and is saved. If the head unit was remounted, tap \"Reset calibration\".", color = C.Muted)
+                SecondaryButton("Reset calibration for all cars") {
+                    scope.launch { container.db.calibrations().run { delete("default") }; message = "Calibration will run again during the next lesson" }
                 }
             }
             if (container.sessions.current().let { lv.macibu.telemetry.core.auth.AccessPolicy.has(it.role, Permission.CONFIGURE_DEVICE) }) {
                 Card(Modifier.fillMaxWidth()) {
-                    Text("OBD2-адаптер (ELM327, Bluetooth)", style = MaterialTheme.typography.titleLarge)
-                    Text("Сначала создайте пару с адаптером в настройках Bluetooth Android (PIN обычно 1234 или 0000).", color = C.Muted)
-                    Text("Выбран: ${obdName ?: "нет (режим без OBD2)"}")
+                    Text("OBD2 adapter (ELM327, Bluetooth)", style = MaterialTheme.typography.titleLarge)
+                    Text("First pair the adapter in Android Bluetooth settings (PIN is usually 1234 or 0000).", color = C.Muted)
+                    Text("Selected: ${obdName ?: "none (no OBD2 mode)"}")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SecondaryButton("Выбрать из сопряжённых") {
+                        SecondaryButton("Choose from paired") {
                             if (Build.VERSION.SDK_INT >= 31) btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) else devices = ObdManager.bondedDevices(ctx)
                         }
-                        SecondaryButton("Работать без OBD2") { container.settings.obdAddress = null; container.settings.obdName = null; obdName = null }
+                        SecondaryButton("Work without OBD2") { container.settings.obdAddress = null; container.settings.obdName = null; obdName = null }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         devices.forEach { (name, addr) ->
@@ -95,14 +95,14 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
                 }
             }
             Card(Modifier.fillMaxWidth()) {
-                Text("Облачная синхронизация", style = MaterialTheme.typography.titleLarge)
-                Text("Все данные сначала сохраняются на устройстве. При появлении интернета они отправляются на сервер автошколы.", color = C.Muted)
-                Field(server, "Адрес сервера (https://…)", { server = it })
-                Field(srvLogin, "Логин на сервере", { srvLogin = it })
-                Field(srvPass, "Пароль на сервере", { srvPass = it }, password = true)
+                Text("Cloud sync", style = MaterialTheme.typography.titleLarge)
+                Text("All data is saved on the device first and sent to the driving school server when internet is available.", color = C.Muted)
+                Field(server, "Server address (https://…)", { server = it })
+                Field(srvLogin, "Server login", { srvLogin = it })
+                Field(srvPass, "Server password", { srvPass = it }, password = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton(if (busy) "Подключение…" else "Подключить", enabled = !busy) {
-                        if (!server.startsWith("https://")) { message = "Адрес должен начинаться с https://"; return@SecondaryButton }
+                    SecondaryButton(if (busy) "Connecting…" else "Connect", enabled = !busy) {
+                        if (!server.startsWith("https://")) { message = "Address must start with https://"; return@SecondaryButton }
                         busy = true
                         scope.launch {
                             message = runCatching {
@@ -111,29 +111,29 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
                                 container.settings.syncToken = r.token
                                 container.settings.pullCursor = 0 // another server or account: start the pull feed over
                                 container.requestSync()
-                                "Сервер подключён, синхронизация запущена"
-                            }.getOrElse { "Ошибка подключения: ${it.message}" }
+                                "Server connected, sync started"
+                            }.getOrElse { "Connection error: ${it.message}" }
                             srvPass = ""
                             busy = false
                         }
                     }
-                    SecondaryButton("Синхронизировать сейчас") { container.requestSync(); message = "Синхронизация поставлена в очередь" }
+                    SecondaryButton("Sync now") { container.requestSync(); message = "Sync queued" }
                 }
-                Text("Статус: ${syncStatus ?: "ещё не выполнялась"}", color = C.Muted)
+                Text("Status: ${syncStatus ?: "never synced"}", color = C.Muted)
             }
             Card(Modifier.fillMaxWidth()) {
-                Text("Тестирование без автомобиля", style = MaterialTheme.typography.titleLarge)
-                Text("Демо-данные генерируются физической моделью поездки и проходят через те же калибровку, анализ и отчёты. Все такие записи помечены «ДЕМО».", color = C.Muted)
-                Text("Скорость воспроизведения демо-поездки:")
+                Text("Testing without a car", style = MaterialTheme.typography.titleLarge)
+                Text("Demo data comes from a physical drive model and goes through the same calibration, analysis and reports. All such records are marked \"DEMO\".", color = C.Muted)
+                Text("Demo drive playback speed:")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 2, 4, 8).forEach { f -> FilterChip(demoSpeed == f, { demoSpeed = f; container.demoSpeedFactor = f }, label = { Text("×$f") }) }
                 }
                 if (session.role != lv.macibu.telemetry.core.auth.Role.STUDENT) {
-                    BigButton(if (busy) "Создание…" else "Создать демо-историю (8 занятий)", Modifier.fillMaxWidth(), enabled = !busy) {
+                    BigButton(if (busy) "Creating…" else "Create demo history (8 lessons)", Modifier.fillMaxWidth(), enabled = !busy) {
                         busy = true
-                        scope.launch { message = runCatching { DemoSeeder.seed(container) }.getOrElse { "Ошибка: ${it.message}" }; busy = false }
+                        scope.launch { message = runCatching { DemoSeeder.seed(container) }.getOrElse { "Error: ${it.message}" }; busy = false }
                     }
-                    SecondaryButton("Удалить все демо-данные") { scope.launch { container.lessons.deleteDemo(); message = "Демо-занятия удалены" } }
+                    SecondaryButton("Delete all demo data") { scope.launch { container.lessons.deleteDemo(); message = "Demo lessons deleted" } }
                 }
             }
         }

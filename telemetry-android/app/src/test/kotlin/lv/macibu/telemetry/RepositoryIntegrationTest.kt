@@ -101,6 +101,6 @@ class RepositoryIntegrationTest {
         sessions.createFirstAdmin("admin", "Админ", "admin1234"); sessions.logout()
         repeat(5) { sessions.login("admin", "bad") }
         val msg = sessions.login("admin", "admin1234")
-        assertTrue(msg != null && msg.contains("Подождите"), "locked: $msg")
+        assertTrue(msg != null && msg.contains("Wait"), "locked: $msg")
     }
 }

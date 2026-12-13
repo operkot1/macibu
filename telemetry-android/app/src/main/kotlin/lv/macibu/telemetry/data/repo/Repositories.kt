@@ -31,7 +31,7 @@ class AccessDenied(msg: String) : SecurityException(msg)
 
 /** Logged-in user. Permission checks go through [require] so every repository call is guarded. */
 data class Session(val userId: String, val role: Role, val displayName: String) {
-    fun require(p: Permission) { if (!AccessPolicy.has(role, p)) throw AccessDenied("Нет прав: $p") }
+    fun require(p: Permission) { if (!AccessPolicy.has(role, p)) throw AccessDenied("No permission: $p") }
 }
 
 class SessionManager(private val db: AppDatabase) {
@@ -42,7 +42,7 @@ class SessionManager(private val db: AppDatabase) {
 
     /** First launch: creates the school administrator. Only allowed while no admin exists. */
     suspend fun createFirstAdmin(login: String, name: String, password: String): String? = withContext(Dispatchers.IO) {
-        if (!needsSetup()) return@withContext "Администратор уже создан"
+        if (!needsSetup()) return@withContext "Administrator already exists"
         PasswordHasher.policyError(password)?.let { return@withContext it }
         val now = System.currentTimeMillis()
         val u = UserEntity(UUID.randomUUID().toString(), login.trim().lowercase(), name.trim(), Role.ADMIN.name,
@@ -57,12 +57,12 @@ class SessionManager(private val db: AppDatabase) {
 
     suspend fun login(login: String, password: String): String? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (now < lockedUntil) return@withContext "Слишком много попыток. Подождите ${(lockedUntil - now) / 1000} с"
+        if (now < lockedUntil) return@withContext "Too many attempts. Wait ${(lockedUntil - now) / 1000} s and try again"
         val u = db.users().byLogin(login.trim().lowercase())
         if (u == null || !u.active || !PasswordHasher.verify(password.toCharArray(), u.passwordHash)) {
             failedAttempts++
             if (failedAttempts >= 5) { lockedUntil = now + 30_000; failedAttempts = 0 }
-            return@withContext "Неверный логин или пароль"
+            return@withContext "Wrong login or password"
         }
         failedAttempts = 0
         _session.value = Session(u.id, Role.valueOf(u.role), u.displayName)
@@ -71,7 +71,7 @@ class SessionManager(private val db: AppDatabase) {
 
     fun logout() { _session.value = null }
 
-    fun current(): Session = _session.value ?: throw AccessDenied("Не выполнен вход")
+    fun current(): Session = _session.value ?: throw AccessDenied("Not signed in")
 }
 
 class UserRepository(private val db: AppDatabase, private val sessions: SessionManager) {
@@ -88,14 +88,14 @@ class UserRepository(private val db: AppDatabase, private val sessions: SessionM
         id: String?, login: String, name: String, role: Role, password: String?, instructorId: String?, phone: String?, active: Boolean,
     ): String? = withContext(Dispatchers.IO) {
         sessions.current().require(Permission.MANAGE_USERS)
-        if (login.isBlank() || name.isBlank()) return@withContext "Заполните логин и имя"
+        if (login.isBlank() || name.isBlank()) return@withContext "Enter login and name"
         val existing = id?.let { db.users().byId(it) }
         val other = db.users().byLogin(login.trim().lowercase())
-        if (other != null && other.id != existing?.id) return@withContext "Логин уже занят"
+        if (other != null && other.id != existing?.id) return@withContext "Login already taken"
         val hash = when {
             !password.isNullOrBlank() -> { PasswordHasher.policyError(password)?.let { return@withContext it }; PasswordHasher.hash(password.toCharArray()) }
             existing != null -> existing.passwordHash
-            else -> return@withContext "Задайте пароль"
+            else -> return@withContext "Set a password"
         }
         val now = System.currentTimeMillis()
         db.users().upsert(
@@ -111,7 +111,7 @@ class CarRepository(private val db: AppDatabase, private val sessions: SessionMa
     fun observeAll() = db.cars().observeAll()
     suspend fun save(id: String?, plate: String, model: String, transmission: String, active: Boolean): String? = withContext(Dispatchers.IO) {
         sessions.current().require(Permission.MANAGE_CARS)
-        if (plate.isBlank()) return@withContext "Укажите номер"
+        if (plate.isBlank()) return@withContext "Enter the plate"
         db.cars().upsert(CarEntity(id ?: UUID.randomUUID().toString(), plate.trim().uppercase(), model.trim(), transmission, active, System.currentTimeMillis()))
         null
     }
@@ -135,7 +135,7 @@ data class LessonDetails(
     val hasRawData: Boolean get() = samples.size >= 2
 }
 
-const val NO_RAW_DATA_REVIEW = "Отметки событий меняются на устройстве, где занятие записано: здесь нет сырых данных для пересчёта оценки"
+const val NO_RAW_DATA_REVIEW = "Event marks can only be changed on the device that recorded the lesson: raw data for re-scoring is not here"
 
 class LessonRepository(private val db: AppDatabase, private val sessions: SessionManager) {
     private val analyzer = TripAnalyzer()
@@ -157,7 +157,7 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
     suspend fun checkCanView(l: LessonEntity) {
         val s = sessions.current()
         val assigned = if (s.role == Role.INSTRUCTOR) db.users().byId(l.studentId)?.instructorId?.let { if (it == s.userId) setOf(l.studentId) else emptySet() } ?: emptySet() else emptySet()
-        if (!AccessPolicy.canViewLesson(s.role, s.userId, l.studentId, l.instructorId, assigned)) throw AccessDenied("Нет доступа к занятию")
+        if (!AccessPolicy.canViewLesson(s.role, s.userId, l.studentId, l.instructorId, assigned)) throw AccessDenied("No access to this lesson")
     }
 
     suspend fun details(id: String): LessonDetails? = withContext(Dispatchers.IO) {
@@ -212,7 +212,7 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         val l = db.lessons().byId(lessonId) ?: return@withContext
         val s = sessions.current()
         s.require(Permission.REVIEW_EVENTS)
-        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Только инструктор занятия")
+        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Only the lesson's instructor can do this")
         if (db.samples().count(lessonId) < 2) throw AccessDenied(NO_RAW_DATA_REVIEW)
         if (status == ReviewStatus.AUTO) db.reviews().delete(lessonId, eventId)
         else db.reviews().put(EventReviewEntity(lessonId, eventId, status.name, System.currentTimeMillis()))
@@ -223,7 +223,7 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         val l = db.lessons().byId(lessonId) ?: return@withContext
         val s = sessions.current()
         s.require(Permission.COMMENT_AND_GRADE)
-        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Только инструктор занятия")
+        if (!AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)) throw AccessDenied("Only the lesson's instructor can do this")
         db.lessons().upsert(l.copy(instructorGrade = grade?.coerceIn(0, 100), instructorComment = comment?.trim()?.ifBlank { null },
             updatedAtMs = System.currentTimeMillis(), dirty = true))
     }

@@ -72,8 +72,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val c = (applicationContext as TelemetryApp).container
         val url = c.settings.serverUrl
         if (url.isBlank()) return@withContext Result.success()
-        if (!url.startsWith("https://")) { c.settings.setSyncStatus("Ошибка: адрес сервера должен начинаться с https://"); return@withContext Result.failure() }
-        val token = c.settings.syncToken ?: run { c.settings.setSyncStatus("Нет токена сервера — войдите в настройках синхронизации"); return@withContext Result.success() }
+        if (!url.startsWith("https://")) { c.settings.setSyncStatus("Error: server address must start with https://"); return@withContext Result.failure() }
+        val token = c.settings.syncToken ?: run { c.settings.setSyncStatus("No server token — sign in under sync settings"); return@withContext Result.success() }
         val api = SyncApi(url, token)
         try {
             val db = c.db
@@ -116,18 +116,18 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
             // Pull after push: our own changes are on the server first, so they cannot be overwritten by older copies.
             val pulled = pullAll(api, c.settings, PullApplier(db))
-            val conflicts = if (pulled.loginConflicts > 0) ", конфликтов логинов: ${pulled.loginConflicts}" else ""
+            val conflicts = if (pulled.loginConflicts > 0) ", login conflicts: ${pulled.loginConflicts}" else ""
             c.settings.setSyncStatus(
-                "OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: отправлено занятий ${lessons.size}, пакетов $batches; " +
-                    "получено занятий ${pulled.lessons}, пользователей ${pulled.users}, машин ${pulled.cars}$conflicts",
+                "OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: sent ${lessons.size} lessons in $batches batches; " +
+                    "received ${pulled.lessons} lessons, ${pulled.users} users, ${pulled.cars} cars$conflicts",
             )
             Result.success()
         } catch (e: SyncApi.AuthExpired) {
             c.settings.syncToken = null
-            c.settings.setSyncStatus("Сессия сервера истекла — войдите заново")
+            c.settings.setSyncStatus("Server session expired — sign in again")
             Result.failure()
         } catch (e: Exception) {
-            c.settings.setSyncStatus("Нет связи (${e.message}) — повтор позже, данные сохранены локально")
+            c.settings.setSyncStatus("No connection (${e.message}) — will retry later, data is saved locally")
             Result.retry()
         }
     }

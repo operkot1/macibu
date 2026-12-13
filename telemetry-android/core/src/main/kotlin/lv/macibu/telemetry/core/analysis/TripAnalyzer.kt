@@ -23,9 +23,9 @@ class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
         val (categories, overall) = scorer.score(stats, events, detection.exposure)
         val confidence = buildList {
             if (stats.imuCoverage < 0.5f && stats.accelCoverage > 0f)
-                add("Ускорения рассчитаны по изменению скорости GPS/OBD (датчики не откалиброваны или отсутствуют) — короткие пики сглажены.")
-            if (stats.gpsCoverage < 0.8f) add("GPS отсутствовал ${((1 - stats.gpsCoverage) * 100).toInt()}% времени.")
-            if (stats.longestGapS > 10) add("Был перерыв в записи ${stats.longestGapS} с.")
+                add("Accelerations are derived from GPS/OBD speed changes (sensors not calibrated or missing), so short peaks are smoothed out.")
+            if (stats.gpsCoverage < 0.8f) add("No GPS for ${((1 - stats.gpsCoverage) * 100).toInt()}% of the time.")
+            if (stats.longestGapS > 10) add("Recording had a ${stats.longestGapS} s gap.")
         }.joinToString(" ").ifBlank { null }
         return TripReport(
             stats = stats,
@@ -51,7 +51,7 @@ class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
                     lon = evs.map { it.lon!! }.average(),
                     eventIds = evs.map { it.id },
                     totalPoints = pts,
-                    summary = evs.groupingBy { it.type.titleRu }.eachCount().entries.joinToString { "${it.key} ×${it.value}" },
+                    summary = evs.groupingBy { it.type.title }.eachCount().entries.joinToString { "${it.key} ×${it.value}" },
                 )
             }
             .filter { it.eventIds.size >= 2 || it.totalPoints >= 10f }

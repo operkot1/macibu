@@ -42,7 +42,7 @@ data class ServerConfig(
     val jwtIssuer: String = "dst-server",
     val tokenTtlMs: Long = 30L * 24 * 3600 * 1000,
     val schoolId: String = "default",
-    val schoolName: String = "Автошкола",
+    val schoolName: String = "Driving school",
     /** Max rows per table in one pull page. */
     val pullPageSize: Int = 200,
 )
@@ -74,11 +74,11 @@ private const val MAX_BODY_BYTES = 64 * 1024 * 1024
 
 fun main() {
     val env = System.getenv()
-    val secret = env["JWT_SECRET"]?.takeIf { it.length >= 32 } ?: error("JWT_SECRET (≥ 32 символов) обязателен")
+    val secret = env["JWT_SECRET"]?.takeIf { it.length >= 32 } ?: error("JWT_SECRET (≥ 32 characters) is required")
     val store = PostgresStore.connect(
         env["DATABASE_URL"] ?: "jdbc:postgresql://localhost:5432/telemetry", env["DATABASE_USER"], env["DATABASE_PASSWORD"],
     )
-    val cfg = ServerConfig(secret, schoolId = env["SCHOOL_ID"] ?: "default", schoolName = env["SCHOOL_NAME"] ?: "Автошкола")
+    val cfg = ServerConfig(secret, schoolId = env["SCHOOL_ID"] ?: "default", schoolName = env["SCHOOL_NAME"] ?: "Driving school")
     bootstrapAdmin(store, cfg, env["ADMIN_LOGIN"], env["ADMIN_PASSWORD"])
     embeddedServer(Netty, port = env["PORT"]?.toInt() ?: 8080) { module(store, cfg) }.start(wait = true)
 }
@@ -89,7 +89,7 @@ fun bootstrapAdmin(store: Store, cfg: ServerConfig, login: String?, password: St
     if (login.isNullOrBlank() || password.isNullOrBlank()) return
     if (store.userByLogin(login) != null) return
     PasswordHasher.policyError(password)?.let { error("ADMIN_PASSWORD: $it") }
-    store.createUser(UserDto(UUID.randomUUID().toString(), cfg.schoolId, Role.ADMIN.name, login, "Администратор", updatedAtMs = System.currentTimeMillis()),
+    store.createUser(UserDto(UUID.randomUUID().toString(), cfg.schoolId, Role.ADMIN.name, login, "Administrator", updatedAtMs = System.currentTimeMillis()),
         PasswordHasher.hash(password.toCharArray()))
 }
 

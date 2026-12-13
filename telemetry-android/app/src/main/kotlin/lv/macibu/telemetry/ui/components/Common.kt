@@ -75,7 +75,7 @@ fun StatusChip(label: String, color: Color, modifier: Modifier = Modifier) {
 @Composable
 fun DemoBadge(modifier: Modifier = Modifier) {
     Text(
-        "ДЕМО-ДАННЫЕ", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        "DEMO DATA", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp,
         modifier = modifier.background(C.Demo, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
@@ -84,7 +84,7 @@ fun DemoBadge(modifier: Modifier = Modifier) {
 fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = C.Text, modifier = Modifier.size(32.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = C.Text, modifier = Modifier.size(32.dp))
         }
         Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f).padding(start = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
@@ -110,4 +110,4 @@ fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 fun fmtDuration(s: Long): String = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
-fun fmtKm(m: Double): String = "%.1f км".format(m / 1000)
+fun fmtKm(m: Double): String = "%.1f km".format(m / 1000)

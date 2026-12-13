@@ -148,6 +148,6 @@ class AnalysisTest {
     @Test
     fun problemSegmentsAndRecommendations() {
         assertTrue(report.recommendations.isNotEmpty())
-        assertTrue(report.recommendations.any { it.contains("экстренные", ignoreCase = true) })
+        assertTrue(report.recommendations.any { it.contains("emergency", ignoreCase = true) })
     }
 }

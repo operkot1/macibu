@@ -37,27 +37,27 @@ fun StudentHome(container: AppContainer, nav: NavController) {
     LaunchedEffect(finished) { lastReport = finished.lastOrNull()?.reportJson?.let { AppJson.decodeFromString<TripReport>(it) } }
     val last = finished.lastOrNull()
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Мои занятия: ${session.displayName}") { SecondaryButton("Выйти") { container.sessions.logout(); nav.navigate("login") { popUpTo(0) } } }
+        ScreenHeader("My lessons: ${session.displayName}") { SecondaryButton("Sign out") { container.sessions.logout(); nav.navigate("login") { popUpTo(0) } } }
         LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { BigButton("Мой прогресс", Modifier.fillMaxWidth()) { nav.navigate("progress/${session.userId}") } }
+            item { BigButton("My progress", Modifier.fillMaxWidth()) { nav.navigate("progress/${session.userId}") } }
             if (last != null) item {
                 Card(Modifier.fillMaxWidth()) {
-                    Text("Рекомендации после последнего занятия", style = MaterialTheme.typography.titleLarge)
-                    last.instructorComment?.let { Text("Инструктор: $it", color = C.Blue) }
+                    Text("Recommendations from the last lesson", style = MaterialTheme.typography.titleLarge)
+                    last.instructorComment?.let { Text("Instructor: $it", color = C.Blue) }
                     lastReport?.recommendations?.forEach { Text("• $it", modifier = Modifier.padding(vertical = 3.dp)) }
                 }
             }
             if (finished.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth()) {
-                    Text("История ошибок", style = MaterialTheme.typography.titleLarge)
+                    Text("Mistake history", style = MaterialTheme.typography.titleLarge)
                     val counts = finished.mapNotNull { it.reportJson?.let { j -> AppJson.decodeFromString<TripReport>(j) } }
-                        .flatMap { r -> r.events }.groupingBy { it.type.titleRu }.eachCount().entries.sortedByDescending { it.value }
-                    if (counts.isEmpty()) Text("Ошибок не зафиксировано", color = C.Accent)
+                        .flatMap { r -> r.events }.groupingBy { it.type.title }.eachCount().entries.sortedByDescending { it.value }
+                    if (counts.isEmpty()) Text("No mistakes recorded", color = C.Accent)
                     counts.forEach { Text("${it.key}: ${it.value}") }
                 }
             }
-            item { Text("Все занятия", style = MaterialTheme.typography.titleLarge) }
-            if (rows.isEmpty()) item { EmptyHint("Занятий пока нет") }
+            item { Text("All lessons", style = MaterialTheme.typography.titleLarge) }
+            if (rows.isEmpty()) item { EmptyHint("No lessons yet") }
             items(rows, key = { it.id }) { l -> LessonRowCard(l, showStudent = false) { nav.navigate("report/${l.id}") } }
         }
     }

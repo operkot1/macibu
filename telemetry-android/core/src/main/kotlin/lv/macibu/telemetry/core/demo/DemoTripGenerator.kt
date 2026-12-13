@@ -18,7 +18,7 @@ import kotlin.math.sin
  * frame with gravity, 1 Hz GPS, optional OBD2) from a scripted kinematic drive, so the full
  * calibration → fusion → analysis pipeline can be tested without a car.
  *
- * Every trip built from this data is flagged `isDemo = true` and labelled «ДЕМО» in the UI.
+ * Every trip built from this data is flagged `isDemo = true` and labelled "DEMO" in the UI.
  * The script deliberately contains known mistakes, so tests can assert they are found.
  */
 sealed interface Step {
