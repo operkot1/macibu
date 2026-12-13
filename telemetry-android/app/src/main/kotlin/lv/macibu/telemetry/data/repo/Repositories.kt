@@ -287,16 +287,29 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         val l = db.lessons().byId(id) ?: return@withContext null
         checkCanView(l)
         val samples = db.samples().forLesson(id).map { it.toModel() }
-        val report = l.reportJson?.let { AppJson.decodeFromString<TripReport>(it) }
-        val history = db.lessons().finishedBefore(l.studentId, l.startMs).mapNotNull { h -> h.reportJson?.let { AppJson.decodeFromString<TripReport>(it) } }
+        var report = l.reportJson?.let { AppJson.decodeFromString<TripReport>(it) }
         val s = sessions.current()
+        val canEdit = AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId)
+        var lesson = l
+        // Report from an older analysis and the raw data is still here: recompute (instructor reviews are kept).
+        // Only the lesson's instructor stores (and syncs) the new report; anyone else sees it recomputed in memory.
+        if (report != null && report.analyzerVersion < TripAnalyzer.VERSION && samples.size >= 2 && l.status == LessonStatus.FINISHED) {
+            if (canEdit) {
+                report = analyze(id) ?: report
+                lesson = db.lessons().byId(id) ?: l
+            } else {
+                val reviews = db.reviews().forLesson(id).associate { it.eventId to ReviewStatus.valueOf(it.status) }
+                report = analyzer.analyze(samples, reviews)
+            }
+        }
+        val history = db.lessons().finishedBefore(l.studentId, l.startMs).mapNotNull { h -> h.reportJson?.let { AppJson.decodeFromString<TripReport>(it) } }
         LessonDetails(
-            l, report, samples,
+            lesson, report, samples,
             db.users().byId(l.studentId)?.displayName ?: "—",
             db.users().byId(l.instructorId)?.displayName ?: "—",
             l.carId?.let { db.cars().byId(it)?.plate },
             report?.let { LessonComparator.compare(it, history) } ?: emptyList(),
-            AccessPolicy.canEditLesson(s.role, s.userId, l.instructorId),
+            canEdit,
         )
     }
 

@@ -123,8 +123,11 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             .map { seg ->
                 val pi = peakIndex(samples, seg) { s -> s.longAccMps2?.let { -it } }
                 val peak = -(samples[pi].longAccMps2 ?: 0f)
-                val v0 = samples[seg.from].speedMps?.times(3.6f)
-                val v1 = samples[seg.to].speedMps?.times(3.6f)
+                // Speeds where the slowing started and ended, not only the harsh part (that read as "5→5 km/h").
+                var a = seg.from; while (a > 0 && (samples[a - 1].longAccMps2 ?: 0f) < -0.5f && samples[seg.from].tMs - samples[a - 1].tMs <= 5_000) a--
+                var b = seg.to; while (b < samples.lastIndex && (samples[b + 1].longAccMps2 ?: 0f) < -0.5f && samples[b + 1].tMs - samples[seg.to].tMs <= 5_000) b++
+                val v0 = (a..seg.from).mapNotNull { samples[it].speedMps }.maxOrNull()?.times(3.6f)
+                val v1 = (seg.to..b).mapNotNull { samples[it].speedMps }.minOrNull()?.times(3.6f)
                 val speedPart = if (v0 != null && v1 != null) " (${v0.toInt()}→${v1.toInt()} km/h)" else ""
                 val anticipated = anticipated(samples, seg.from)
                 when {
@@ -244,22 +247,29 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             val headingDeg = Math.toDegrees(abs(heading))
             if (headingDeg < cfg.minTurnHeadingDeg) continue
             turns++
-            val pi = peakIndex(samples, seg) { it.latAccMps2?.let { a -> abs(a) } }
-            val peak = abs(samples[pi].latAccMps2 ?: 0f)
             val dir = if (heading > 0) "left" else "right"
             val vIn = samples[seg.from].speedMps?.times(3.6f)?.toInt()
+            // Without a gyroscope or a calibrated accelerometer the lateral value is speed × GPS bearing rate at 1 Hz:
+            // a 2–3 s junction turn shows up as one bearing jump, i.e. one spike 1.5–2.5× the real value (seen in real
+            // lessons: "critical" 0.85 g turns at 14–18 km/h). Such turns are judged by the average over ±1.5 s, and
+            // the data is too coarse for "critical".
+            val gpsOnly = isGpsBearingLateral(samples, seg)
+            val (pi, peak) = if (gpsOnly) windowedLateralPeak(samples, seg) else
+                peakIndex(samples, seg) { it.latAccMps2?.let { a -> abs(a) } }.let { it to abs(samples[it].latAccMps2 ?: 0f) }
             val sev = when {
-                peak >= cfg.criticalTurnMps2 -> Severity.CRITICAL
+                peak >= cfg.criticalTurnMps2 && !gpsOnly -> Severity.CRITICAL
                 peak >= cfg.highTurnMps2 -> Severity.HIGH
                 peak >= cfg.sharpTurnMps2 -> Severity.MODERATE
                 else -> null
             }
             if (sev != null) {
+                val advice = if ((vIn ?: 99) <= 20) "Turn more smoothly: steer gradually and do not speed up until the car is straight."
+                    else "Slow down before entering the turn."
                 out += event(
                     EventType.SHARP_TURN, sev, samples, seg, pi, peak, "m/s²",
                     "Turn $dir by ${headingDeg.toInt()}°, lateral acceleration ${fmt(peak)} m/s²" +
-                        (vIn?.let { ", entry speed $it km/h" } ?: "") +
-                        ". Slow down before entering the turn.",
+                        (if (gpsOnly) " (estimated from GPS)" else "") +
+                        (vIn?.let { ", entry speed $it km/h" } ?: "") + ". " + advice,
                 )
             }
             val corrections = steeringCorrections(samples, seg)
@@ -271,6 +281,35 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
             }
         }
         return Pair(out, turns)
+    }
+
+    /** Lateral values in [seg] come from GPS bearing (no gyroscope yaw rate, no calibrated accelerometer). */
+    private fun isGpsBearingLateral(samples: List<TelemetrySample>, seg: Segment): Boolean =
+        (seg.from..seg.to).none { samples[it].yawRateRadS != null || samples[it].accelSource == AccelSource.IMU_CALIBRATED }
+
+    /**
+     * Peak of speed × (heading change over ±1.5 s ÷ window length) inside [seg]: the lateral acceleration of a turn
+     * as GPS can actually resolve it. Heading change is integrated over the whole window, including samples just
+     * outside the turn segment, so a single 1 s bearing jump is spread over the time the turn really took.
+     */
+    private fun windowedLateralPeak(samples: List<TelemetrySample>, seg: Segment): Pair<Int, Float> {
+        var best = seg.from to 0f
+        for (i in seg.from..seg.to) {
+            val v = samples[i].speedMps ?: continue
+            val t = samples[i].tMs
+            var lo = i; while (lo > 0 && samples[lo - 1].tMs >= t - WINDOW_HALF_MS) lo--
+            var hi = i; while (hi < samples.lastIndex && samples[hi + 1].tMs <= t + WINDOW_HALF_MS) hi++
+            var heading = 0.0
+            for (k in lo + 1..hi) {
+                val y = yawOf(samples[k]) ?: continue
+                heading += y * (samples[k].tMs - samples[k - 1].tMs) / 1000.0
+            }
+            val spanS = (samples[hi].tMs - samples[lo].tMs) / 1000.0
+            if (spanS < 1.0) continue
+            val a = (v * abs(heading) / spanS).toFloat()
+            if (a > best.second) best = i to a
+        }
+        return best
     }
 
     /** Merges runs of the same yaw sign separated by short (< 1 s) dips below the threshold. */
@@ -495,3 +534,6 @@ class EventDetector(private val cfg: AnalysisConfig = AnalysisConfig()) {
         return out
     }
 }
+
+/** Half-width of the window over which GPS-derived turn rates are averaged. */
+private const val WINDOW_HALF_MS = 1_500L

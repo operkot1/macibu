@@ -64,7 +64,10 @@ abstract class DesignScreensBase {
         Unit
     }
 
-    @After fun tearDown() = db.close()
+    // No db.close(): screens still collecting a Room flow on Dispatchers.IO then fail with "connection pool has been
+    // closed" (a flaky race seen in DesignAuthHomeTest and DesignAdminTest). The in-memory database goes away with
+    // the test JVM, which Gradle starts fresh for every class (forkEvery = 1).
+    @After fun tearDown() = Unit
 
     protected fun shot(name: String, waitForText: String? = null, content: @Composable () -> Unit) {
         compose.setContent { TelemetryTheme { Box(Modifier.fillMaxSize().background(C.Bg)) { content() } } }

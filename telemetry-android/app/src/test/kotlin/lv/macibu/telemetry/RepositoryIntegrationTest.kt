@@ -3,6 +3,7 @@ package lv.macibu.telemetry
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import lv.macibu.telemetry.core.auth.Role
 import lv.macibu.telemetry.core.demo.DemoPipeline
@@ -150,5 +151,39 @@ class RepositoryIntegrationTest {
         // The walk-in can sign in with the password the instructor set and sees the lesson.
         sessions.logout(); assertNull(sessions.login("walkin", "walk12345"))
         assertEquals(listOf(l.id), lessons.observeVisible().first().map { it.id })
+    }
+
+    @Test fun reportFromOlderAnalyzerIsRecomputedWhenOpened() = runTest {
+        assertNull(sessions.createFirstAdmin("admin", "Admin", "admin1234"))
+        assertNull(users.save(null, "ivan", "Ivan", Role.INSTRUCTOR, "pass12345", null, null, true))
+        val ivan = db.users().byLogin("ivan")!!
+        assertNull(users.save(null, "anna", "Anna", Role.STUDENT, "pass12345", ivan.id, null, true))
+        val anna = db.users().byLogin("anna")!!
+        sessions.logout(); assertNull(sessions.login("ivan", "pass12345"))
+        val trip = DemoTripGenerator(startMs = System.currentTimeMillis()).generate()
+        val l = lessons.startLesson(anna.id, ivan.id, null, isDemo = true, startMs = trip.startMs)
+        DemoPipeline.run(trip).samples.chunked(50).forEach { lessons.appendSamples(l.id, it) }
+        val fresh = assertNotNull(lessons.finish(l.id, trip.endMs))
+        assertEquals(lv.macibu.telemetry.core.analysis.TripAnalyzer.VERSION, fresh.analyzerVersion)
+
+        // Pretend the stored report came from the previous analyzer (no version field, a different score).
+        fun storeOld() = runBlocking {
+            val e = db.lessons().byId(l.id)!!
+            val old = lv.macibu.telemetry.data.repo.AppJson.encodeToString(lv.macibu.telemetry.core.model.TripReport.serializer(), fresh.copy(overallScore = 1))
+                .replace(",\"analyzerVersion\":${fresh.analyzerVersion}", "")
+            db.lessons().upsert(e.copy(reportJson = old, overallScore = 1, dirty = false))
+        }
+        storeOld()
+        // A student opening it sees the recomputed report, but nothing is written (students cannot sync lessons).
+        sessions.logout(); assertNull(sessions.login("anna", "pass12345"))
+        assertEquals(fresh.overallScore, lessons.details(l.id)!!.report!!.overallScore)
+        assertEquals(1, db.lessons().byId(l.id)!!.overallScore)
+        // The lesson's instructor opening it stores the new report and queues it for sync.
+        sessions.logout(); assertNull(sessions.login("ivan", "pass12345"))
+        val d = lessons.details(l.id)!!
+        assertEquals(fresh.overallScore, d.report!!.overallScore)
+        val stored = db.lessons().byId(l.id)!!
+        assertEquals(fresh.overallScore, stored.overallScore); assertTrue(stored.dirty)
+        assertTrue("\"analyzerVersion\":${fresh.analyzerVersion}" in stored.reportJson!!)
     }
 }

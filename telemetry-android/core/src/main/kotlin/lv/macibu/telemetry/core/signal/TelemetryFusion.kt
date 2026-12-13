@@ -185,7 +185,9 @@ class TelemetryFusion(
         prevFixForDerivative = fix
 
         val pb = prevBearingFix
-        if (pb?.bearingDeg != null && fix.bearingDeg != null && (fix.speedMps ?: 0f) > 3f) {
+        // Both fixes must be at driving speed: at walking pace the GPS bearing is noise, and pulling away from a stop
+        // would turn the jump from that noise to the real heading into a "turn" of 0.5–0.9 g (seen in real lessons).
+        if (pb?.bearingDeg != null && fix.bearingDeg != null && (fix.speedMps ?: 0f) > MIN_BEARING_SPEED && (pb.speedMps ?: 0f) > MIN_BEARING_SPEED) {
             val dt = (fix.tMs - pb.tMs) / 1000.0
             if (dt in 0.4..3.0) {
                 bearingRateRadS = Math.toRadians(Geo.angleDiffDeg(pb.bearingDeg.toDouble(), fix.bearingDeg.toDouble())) / dt
@@ -295,3 +297,6 @@ class TelemetryFusion(
         )
     }
 }
+
+/** GPS bearing below this speed (m/s, ≈11 km/h) is not used for turn rates. */
+private const val MIN_BEARING_SPEED = 3f

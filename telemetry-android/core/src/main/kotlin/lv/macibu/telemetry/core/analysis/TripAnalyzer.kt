@@ -12,6 +12,14 @@ import kotlin.math.floor
 
 /** Entry point: samples (+ instructor reviews) → full explainable report. */
 class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
+    companion object {
+        /**
+         * Bump when the analysis changes so that stored reports are recomputed from raw samples.
+         * 2 (T-129): GPS-only turns judged over ±1.5 s, never "critical"; braking text shows the whole slowing.
+         */
+        const val VERSION = 2
+    }
+
     private val detector = EventDetector(cfg)
     private val scorer = Scorer(cfg)
 
@@ -37,6 +45,7 @@ class TripAnalyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
             recommendations = Recommendations.build(categories, events),
             eventCounts = ScoreCategory.entries.associateWith { c -> events.count { it.type.category == c } },
             confidenceNote = confidence,
+            analyzerVersion = VERSION,
         )
     }
 

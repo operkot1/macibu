@@ -65,4 +65,9 @@ data class TripReport(
     val recommendations: List<String>,
     val eventCounts: Map<ScoreCategory, Int>,
     val confidenceNote: String?,
+    /**
+     * Which analysis produced this report (TripAnalyzer.VERSION). Reports stored before the field existed read as 1.
+     * A lesson whose raw samples are still on the device is re-analysed when its report is older than the analyzer.
+     */
+    val analyzerVersion: Int = 1,
 )
