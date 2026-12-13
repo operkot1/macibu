@@ -77,6 +77,7 @@ interface ReviewDao {
     @Query("SELECT * FROM event_reviews WHERE lessonId = :lessonId") suspend fun forLesson(lessonId: String): List<EventReviewEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(r: EventReviewEntity)
     @Query("DELETE FROM event_reviews WHERE lessonId = :lessonId AND eventId = :eventId") suspend fun delete(lessonId: String, eventId: String)
+    @Query("DELETE FROM event_reviews WHERE lessonId = :lessonId") suspend fun deleteForLesson(lessonId: String)
 }
 
 @Dao

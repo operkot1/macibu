@@ -75,3 +75,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
     action TEXT NOT NULL,
     details TEXT
 );
+
+-- Server-side change numbers for pull sync (migration, idempotent). Pull cursors compare these, never device clocks.
+-- Existing rows get a number when the column is added, and every upsert that changes a row assigns a new one.
+CREATE SEQUENCE IF NOT EXISTS change_seq;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT nextval('change_seq');
+ALTER TABLE cars ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT nextval('change_seq');
+ALTER TABLE lessons ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT nextval('change_seq');
+CREATE INDEX IF NOT EXISTS users_school_rev ON users (school_id, rev);
+CREATE INDEX IF NOT EXISTS cars_school_rev ON cars (school_id, rev);
+CREATE INDEX IF NOT EXISTS lessons_school_rev ON lessons (school_id, rev);

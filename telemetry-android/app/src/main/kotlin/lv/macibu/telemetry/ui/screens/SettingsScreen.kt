@@ -109,6 +109,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
                                 val r = SyncWorker.login(server.trim().trimEnd('/'), srvLogin, srvPass, container.settings.deviceId)
                                 container.settings.serverUrl = server
                                 container.settings.syncToken = r.token
+                                container.settings.pullCursor = 0 // another server or account: start the pull feed over
                                 container.requestSync()
                                 "Сервер подключён, синхронизация запущена"
                             }.getOrElse { "Ошибка подключения: ${it.message}" }

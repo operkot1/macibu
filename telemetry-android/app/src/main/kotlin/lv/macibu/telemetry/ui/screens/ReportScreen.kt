@@ -136,6 +136,11 @@ fun ReportBody(
                     }
                     if (r?.overallScore == null) Text(r?.overallInsufficientReason ?: "Недостаточно данных для анализа", color = C.Warn)
                     r?.confidenceNote?.let { Text(it, color = C.Muted, fontSize = 14.sp) }
+                    if (r != null && !d.hasRawData) Text(
+                        "Занятие получено с сервера: сырые данные остались на устройстве, где оно записано. " +
+                            "Карта и графики недоступны, отметки событий меняются там же.",
+                        color = C.Muted, fontSize = 14.sp,
+                    )
                 }
             }
             if (r != null) {
@@ -152,15 +157,15 @@ fun ReportBody(
                     }
                 }
                 item { CategoriesCard(d) }
-                item {
+                if (d.hasRawData) item {
                     Card(Modifier.fillMaxWidth()) {
                         Text("Маршрут и события", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(8.dp))
                         if (showMap) RouteMap(d.samples, events, cursor = moment?.sample, onEventClick = { setCursor((it.startMs + it.endMs) / 2) })
                     }
                 }
-                item { MomentCard(d, cursor, moment, onCursor = { setCursor(it) }) }
-                item {
+                if (d.hasRawData) item { MomentCard(d, cursor, moment, onCursor = { setCursor(it) }) }
+                if (d.hasRawData) item {
                     val markers = events.map { ChartMarker((it.startMs + it.endMs) / 2, eventColor(it)) }
                     Card(Modifier.fillMaxWidth()) {
                         Text("Скорость, км/ч", style = MaterialTheme.typography.titleMedium)
@@ -178,7 +183,7 @@ fun ReportBody(
                 item { Text("События (${events.size})", style = MaterialTheme.typography.titleLarge) }
                 events.forEachIndexed { i, e ->
                     item(key = e.id) {
-                        EventRow(i + 1, e, d.canEdit, onShow = { setCursor((e.startMs + e.endMs) / 2) }) { status -> onReview(e, status) }
+                        EventRow(i + 1, e, d.canEdit && d.hasRawData, onShow = { setCursor((e.startMs + e.endMs) / 2) }) { status -> onReview(e, status) }
                     }
                 }
                 if (r.problemSegments.isNotEmpty()) item {
