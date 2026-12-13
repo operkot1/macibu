@@ -2,6 +2,7 @@ package lv.macibu.telemetry.server
 
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -18,7 +19,9 @@ import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.get
@@ -40,6 +43,8 @@ import java.util.UUID
 data class ServerConfig(
     val jwtSecret: String,
     val jwtIssuer: String = "dst-server",
+    /** Tokens are also re-checked against the user on every request (deactivation applies at once). */
+    // 30 days: head units sync offline-first; revocation is checked on every request (inactive/role change).
     val tokenTtlMs: Long = 30L * 24 * 3600 * 1000,
     val schoolId: String = "default",
     val schoolName: String = "Driving school",
@@ -78,7 +83,9 @@ fun main() {
     val store = PostgresStore.connect(
         env["DATABASE_URL"] ?: "jdbc:postgresql://localhost:5432/telemetry", env["DATABASE_USER"], env["DATABASE_PASSWORD"],
     )
-    val cfg = ServerConfig(secret, schoolId = env["SCHOOL_ID"] ?: "default", schoolName = env["SCHOOL_NAME"] ?: "Driving school")
+    val cfg = ServerConfig(secret, schoolId = env["SCHOOL_ID"] ?: "default", schoolName = env["SCHOOL_NAME"] ?: "Driving school").let { c ->
+        env["TOKEN_TTL_DAYS"]?.toLongOrNull()?.takeIf { it > 0 }?.let { c.copy(tokenTtlMs = it * 24 * 3600 * 1000) } ?: c
+    }
     bootstrapAdmin(store, cfg, env["ADMIN_LOGIN"], env["ADMIN_PASSWORD"])
     embeddedServer(Netty, port = env["PORT"]?.toInt() ?: 8080) { module(store, cfg) }.start(wait = true)
 }
@@ -95,6 +102,10 @@ fun bootstrapAdmin(store: Store, cfg: ServerConfig, login: String?, password: St
 
 fun Application.module(store: Store, cfg: ServerConfig) {
     val algorithm = Algorithm.HMAC256(cfg.jwtSecret)
+    val loginThrottle = LoginThrottle(freeFailures = 5)
+    val ipThrottle = LoginThrottle(freeFailures = 30)
+    // Verified against when the login does not exist (timing equalization); never matches a real password.
+    val dummyHash = PasswordHasher.hash(UUID.randomUUID().toString().toCharArray())
     install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true }) }
     install(Compression) { gzip() } // responses; request bodies are decompressed in receiveMaybeGzip
 
@@ -108,7 +119,14 @@ fun Application.module(store: Store, cfg: ServerConfig) {
         jwt("device") {
             realm = "dst"
             verifier(JWT.require(algorithm).withIssuer(cfg.jwtIssuer).build())
-            validate { c -> if (c.payload.subject != null && c.payload.getClaim("role").asString() != null) JWTPrincipal(c.payload) else null }
+            // The token alone is not trusted: a deactivated user, or one whose role or school changed, is rejected
+            // immediately instead of keeping access until the token expires.
+            validate { c ->
+                val sub = c.payload.subject ?: return@validate null
+                val role = c.payload.getClaim("role").asString() ?: return@validate null
+                val u = store.userById(sub) ?: return@validate null
+                if (!u.active || u.role != role || u.schoolId != c.payload.getClaim("school").asString()) null else JWTPrincipal(c.payload)
+            }
             challenge { _, _ -> call.respond(HttpStatusCode.Unauthorized, ErrorBody("token required")) }
         }
     }
@@ -117,11 +135,23 @@ fun Application.module(store: Store, cfg: ServerConfig) {
 
         post("/api/v1/auth/login") {
             val req = call.receive<LoginRequest>()
+            val loginKey = "login:" + req.login.trim().lowercase().take(64)
+            val ipKey = "ip:" + call.request.origin.remoteHost
+            val wait = maxOf(loginThrottle.retryAfterMs(loginKey), ipThrottle.retryAfterMs(ipKey))
+            if (wait > 0) {
+                call.response.header(HttpHeaders.RetryAfter, ((wait + 999) / 1000).toString())
+                call.respond(HttpStatusCode.TooManyRequests, ErrorBody("too many attempts, retry later")); return@post
+            }
             val u = store.userByLogin(req.login.trim())
-            if (u == null || !u.active || u.passwordHash == null || !PasswordHasher.verify(req.password.toCharArray(), u.passwordHash)) {
+            // Always run one PBKDF2 verification, even for unknown or inactive users, so response time does not
+            // reveal which logins exist.
+            val hashOk = PasswordHasher.verify(req.password.toCharArray(), u?.passwordHash ?: dummyHash)
+            if (u == null || !u.active || u.passwordHash == null || !hashOk) {
+                loginThrottle.failure(loginKey); ipThrottle.failure(ipKey)
                 store.audit(null, "login_failed", req.login.take(64))
                 call.respond(HttpStatusCode.Unauthorized, ErrorBody("invalid credentials")); return@post
             }
+            loginThrottle.success(loginKey); ipThrottle.success(ipKey)
             val exp = System.currentTimeMillis() + cfg.tokenTtlMs
             val token = JWT.create().withIssuer(cfg.jwtIssuer).withSubject(u.id).withClaim("role", u.role).withClaim("school", u.schoolId)
                 .withClaim("device", req.deviceId.take(64)).withExpiresAt(Date(exp)).sign(algorithm)
@@ -137,9 +167,17 @@ fun Application.module(store: Store, cfg: ServerConfig) {
                 if ((req.users.isNotEmpty() || req.cars.isNotEmpty()) && c.role != Role.ADMIN && c.role != Role.INSTRUCTOR) throw Forbidden("no rights")
                 // Instructors may only create students (e.g. on an offline head unit); admin rights are not escalated via sync.
                 // An instructor also must not touch an existing admin/instructor account by sending it as a "student"
-                // (that would demote or deactivate it), nor an account of another school.
-                val users = if (c.role == Role.ADMIN) req.users else req.users.filter { u ->
-                    u.role == Role.STUDENT.name && store.userById(u.id).let { cur -> cur == null || (cur.role == Role.STUDENT.name && cur.schoolId == c.schoolId) }
+                // (that would demote or deactivate it), nor an account of another school, nor a student assigned to
+                // someone else: reassigning instructor_id would expose that student's whole lesson history on pull.
+                // A new student created by an instructor is assigned to that instructor.
+                val users = if (c.role == Role.ADMIN) req.users else req.users.mapNotNull { u ->
+                    if (u.role != Role.STUDENT.name) return@mapNotNull null
+                    val cur = store.userById(u.id)
+                    when {
+                        cur == null -> u.copy(instructorId = c.userId)
+                        cur.role == Role.STUDENT.name && cur.schoolId == c.schoolId && cur.instructorId == c.userId -> u
+                        else -> null
+                    }
                 }
                 store.upsertUsers(c.schoolId, users)
                 if (c.role == Role.ADMIN) store.upsertCars(c.schoolId, req.cars)

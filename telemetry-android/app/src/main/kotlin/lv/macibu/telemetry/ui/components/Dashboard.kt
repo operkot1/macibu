@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,15 +75,16 @@ fun GForceIndicator(
 ) {
     val lo by animateFloatAsState((long ?: 0f).coerceIn(-range, range), tween(180), label = "gLong")
     val la by animateFloatAsState((lat ?: 0f).coerceIn(-range, range), tween(180), label = "gLat")
-    Canvas(modifier.aspectRatio(1f)) {
+    // graphicsLayer: the 60 fps animation redraws only this layer, not the whole dashboard.
+    Canvas(modifier.aspectRatio(1f).graphicsLayer()) {
         val c = Offset(size.width / 2, size.height / 2)
         val rad = size.minDimension / 2 * 0.94f
         fun pos(l: Float, t: Float) = Offset(c.x - t.coerceIn(-range, range) / range * rad, c.y - l.coerceIn(-range, range) / range * rad)
         drawCircle(C.Surface2, rad, c)
         // Zones: noticeable (2.5) and strong (4) acceleration.
-        drawCircle(C.Warn.copy(alpha = 0.55f), rad * 2.5f / range, c, style = Stroke(3f))
-        drawCircle(C.Danger.copy(alpha = 0.55f), rad * 4f / range, c, style = Stroke(3f))
-        drawCircle(C.Line, rad, c, style = Stroke(3f))
+        drawCircle(ZONE_WARN, rad * 2.5f / range, c, style = STROKE_3)
+        drawCircle(ZONE_DANGER, rad * 4f / range, c, style = STROKE_3)
+        drawCircle(C.Line, rad, c, style = STROKE_3)
         drawLine(C.Line, Offset(c.x - rad, c.y), Offset(c.x + rad, c.y), 2f)
         drawLine(C.Line, Offset(c.x, c.y - rad), Offset(c.x, c.y + rad), 2f)
         // Peak ticks on the axes.
@@ -92,21 +94,31 @@ fun GForceIndicator(
         peaks.left?.let { v -> val p = pos(0f, v); drawLine(intensityColor(v), Offset(p.x, p.y - tick), Offset(p.x, p.y + tick), 6f) }
         peaks.right?.let { v -> val p = pos(0f, -v); drawLine(intensityColor(v), Offset(p.x, p.y - tick), Offset(p.x, p.y + tick), 6f) }
         // Trail of the last seconds.
-        val recent = trail.takeLast(TRAIL_POINTS)
-        recent.forEachIndexed { i, g ->
-            if (g.long == null && g.lat == null) return@forEachIndexed
-            val a = (i + 1f) / recent.size
-            drawCircle(intensityColor(hypot(g.long ?: 0f, g.lat ?: 0f)).copy(alpha = 0.15f + 0.45f * a), rad * 0.035f, pos(g.long ?: 0f, g.lat ?: 0f))
+        val from = (trail.size - TRAIL_POINTS).coerceAtLeast(0)
+        val n = trail.size - from
+        for (i in from until trail.size) { // index loop: no per-frame list copy
+            val g = trail[i]
+            if (g.long == null && g.lat == null) continue
+            val a = (i - from + 1f) / n
+            drawCircle(intensityColor(hypot(g.long ?: 0f, g.lat ?: 0f)), rad * 0.035f, pos(g.long ?: 0f, g.lat ?: 0f), alpha = 0.15f + 0.45f * a)
         }
         if (long != null || lat != null) {
             val p = pos(lo, la)
             drawCircle(intensityColor(hypot(lo, la)), rad * 0.1f, p)
-            drawCircle(Color.White, rad * 0.1f, p, style = Stroke(4f))
+            drawCircle(Color.White, rad * 0.1f, p, style = STROKE_4)
         }
     }
 }
 
-private const val TRAIL_POINTS = 25 // 5 s at 5 Hz
+/** Points of the fading trail: 5 s at 5 Hz (LiveTelemetry snapshots exactly this many). */
+private const val TRAIL_POINTS = 25
+
+// Allocated once, not on every frame.
+private val STROKE_3 = Stroke(3f)
+private val STROKE_4 = Stroke(4f)
+private val ZONE_WARN = C.Warn.copy(alpha = 0.55f)
+private val ZONE_DANGER = C.Danger.copy(alpha = 0.55f)
+private val SCALE_THRESHOLDS = floatArrayOf(2.5f, 4f)
 
 data class Peaks(val accel: Float?, val brake: Float?, val left: Float?, val right: Float?)
 
@@ -119,10 +131,10 @@ fun IntensityScale(label: String, value: Float?, peak: Float?, modifier: Modifie
     val v by animateFloatAsState((value ?: 0f).coerceIn(0f, range), tween(180), label = label)
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, fontSize = if (compact) 15.sp else 17.sp, color = C.Muted, modifier = Modifier.width(if (compact) 92.dp else 108.dp), maxLines = 1)
-        Canvas(Modifier.weight(1f).height(if (compact) 18.dp else 22.dp)) {
+        Canvas(Modifier.weight(1f).height(if (compact) 18.dp else 22.dp).graphicsLayer()) {
             val r = CornerRadius(size.height / 2, size.height / 2)
             drawRoundRect(C.Surface2, cornerRadius = r)
-            listOf(2.5f, 4f).forEach { th -> val x = th / range * size.width; drawLine(C.Line, Offset(x, 0f), Offset(x, size.height), 3f) }
+            SCALE_THRESHOLDS.forEach { th -> val x = th / range * size.width; drawLine(C.Line, Offset(x, 0f), Offset(x, size.height), 3f) }
             if (value != null && v > 0.05f) drawRoundRect(intensityColor(v), Offset.Zero, Size(v / range * size.width, size.height), r)
             peak?.let { p -> val x = p.coerceIn(0f, range) / range * size.width; drawLine(Color.White, Offset(x, -2f), Offset(x, size.height + 2f), 4f) }
         }

@@ -34,11 +34,22 @@ data class Session(val userId: String, val role: Role, val displayName: String) 
     fun require(p: Permission) { if (!AccessPolicy.has(role, p)) throw AccessDenied("No permission: $p") }
 }
 
-class SessionManager(private val db: AppDatabase) {
+/**
+ * Signed-in user of this device. Takes the database lazily ([dbProvider]) so that observing [session]
+ * during the first composition does not open the encrypted database on the main thread; every DB access
+ * below runs on [Dispatchers.IO].
+ */
+class SessionManager(
+    private val dbProvider: () -> AppDatabase,
+    private val lockout: LockoutStore = LockoutStore.InMemory(),
+) {
+    constructor(db: AppDatabase) : this({ db })
+
+    private val db get() = dbProvider()
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session
 
-    suspend fun needsSetup(): Boolean = db.users().adminCount() == 0
+    suspend fun needsSetup(): Boolean = withContext(Dispatchers.IO) { db.users().adminCount() == 0 }
 
     /** First launch: creates the school administrator. Only allowed while no admin exists. */
     suspend fun createFirstAdmin(login: String, name: String, password: String): String? = withContext(Dispatchers.IO) {
@@ -48,30 +59,82 @@ class SessionManager(private val db: AppDatabase) {
         val u = UserEntity(UUID.randomUUID().toString(), login.trim().lowercase(), name.trim(), Role.ADMIN.name,
             PasswordHasher.hash(password.toCharArray()), createdAtMs = now, updatedAtMs = now)
         db.users().upsert(u)
-        _session.value = Session(u.id, Role.ADMIN, u.displayName)
+        startSession(u)
         null
     }
 
-    private var failedAttempts = 0
-    private var lockedUntil = 0L
-
     suspend fun login(login: String, password: String): String? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (now < lockedUntil) return@withContext "Too many attempts. Wait ${(lockedUntil - now) / 1000} s and try again"
+        val lockedUntil = lockout.lockedUntilMs
+        if (now < lockedUntil) return@withContext "Too many attempts. Wait ${(lockedUntil - now + 999) / 1000} s and try again"
         val u = db.users().byLogin(login.trim().lowercase())
         if (u == null || !u.active || !PasswordHasher.verify(password.toCharArray(), u.passwordHash)) {
-            failedAttempts++
-            if (failedAttempts >= 5) { lockedUntil = now + 30_000; failedAttempts = 0 }
+            val failed = lockout.failedAttempts + 1
+            if (failed >= MAX_FAILED_LOGINS) {
+                lockout.lockedUntilMs = now + LOCKOUT_MS
+                lockout.failedAttempts = 0
+            } else {
+                lockout.failedAttempts = failed
+            }
             return@withContext "Wrong login or password"
         }
-        failedAttempts = 0
-        _session.value = Session(u.id, Role.valueOf(u.role), u.displayName)
+        lockout.failedAttempts = 0
+        startSession(u)
         null
+    }
+
+    private fun startSession(u: UserEntity) {
+        lastInteractionMs = System.currentTimeMillis()
+        _session.value = Session(u.id, Role.valueOf(u.role), u.displayName)
     }
 
     fun logout() { _session.value = null }
 
     fun current(): Session = _session.value ?: throw AccessDenied("Not signed in")
+
+    @Volatile private var lastInteractionMs = System.currentTimeMillis()
+
+    /** Call on every user touch (Activity.onUserInteraction). */
+    fun onUserInteraction() { lastInteractionMs = System.currentTimeMillis() }
+
+    /**
+     * Signs the user out after [idleMs] without touches, unless a lesson is being recorded. The screen is
+     * kept on, so on a shared head unit an instructor or admin left signed in could otherwise be used by
+     * anyone in the car. Returns true when it signed someone out (the caller navigates to login).
+     */
+    fun signOutIfIdle(isRecording: Boolean, now: Long = System.currentTimeMillis(), idleMs: Long = IDLE_LOGOUT_MS): Boolean {
+        if (_session.value == null) return false
+        if (isRecording) { lastInteractionMs = now; return false }
+        if (now - lastInteractionMs < idleMs) return false
+        _session.value = null
+        return true
+    }
+
+    companion object {
+        const val MAX_FAILED_LOGINS = 5
+        const val LOCKOUT_MS = 30_000L
+        const val IDLE_LOGOUT_MS = 20 * 60_000L
+    }
+}
+
+/** Where the login lockout counters live. The app persists them in [Settings]; tests use memory. */
+interface LockoutStore {
+    var failedAttempts: Int
+    var lockedUntilMs: Long
+
+    class InMemory : LockoutStore {
+        override var failedAttempts = 0
+        override var lockedUntilMs = 0L
+    }
+
+    class Persistent(private val settings: Settings) : LockoutStore {
+        override var failedAttempts: Int
+            get() = settings.failedLogins
+            set(v) { settings.failedLogins = v }
+        override var lockedUntilMs: Long
+            get() = settings.loginLockedUntilMs
+            set(v) { settings.loginLockedUntilMs = v }
+    }
 }
 
 class UserRepository(private val db: AppDatabase, private val sessions: SessionManager) {
@@ -177,6 +240,18 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
         )
     }
 
+    /**
+     * Re-reads the lesson row, report and comparison after an edit (review, grade), reusing the samples
+     * already loaded in [d]: re-reading and decrypting every sample of a long lesson takes about a second.
+     */
+    suspend fun refreshDetails(d: LessonDetails): LessonDetails = withContext(Dispatchers.IO) {
+        val l = db.lessons().byId(d.lesson.id) ?: return@withContext d
+        checkCanView(l)
+        val report = l.reportJson?.let { AppJson.decodeFromString<TripReport>(it) }
+        val history = db.lessons().finishedBefore(l.studentId, l.startMs).mapNotNull { h -> h.reportJson?.let { AppJson.decodeFromString<TripReport>(it) } }
+        d.copy(lesson = l, report = report, comparison = report?.let { LessonComparator.compare(it, history) } ?: emptyList())
+    }
+
     /** Re-runs the analysis on stored samples with instructor reviews and stores the report. */
     suspend fun analyze(lessonId: String): TripReport? = withContext(Dispatchers.Default) {
         val l = db.lessons().byId(lessonId) ?: return@withContext null
@@ -244,8 +319,19 @@ class LessonRepository(private val db: AppDatabase, private val sessions: Sessio
     suspend fun markRecovered(l: LessonEntity) = db.lessons().upsert(l.copy(recoveries = l.recoveries + 1, updatedAtMs = System.currentTimeMillis()))
 
     suspend fun finish(lessonId: String, endMs: Long): TripReport? {
-        db.lessons().byId(lessonId)?.let { db.lessons().upsert(it.copy(endMs = endMs, updatedAtMs = endMs)) }
-        return analyze(lessonId)
+        // Mark the lesson finished first: if analysis then fails (or the process dies), a restart must
+        // never resume a lesson the instructor already ended. The samples stay, so the report can be
+        // rebuilt later.
+        db.lessons().byId(lessonId)?.let {
+            db.lessons().upsert(it.copy(endMs = endMs, status = LessonStatus.FINISHED, updatedAtMs = endMs, dirty = true))
+        }
+        return try {
+            analyze(lessonId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 
     suspend fun lastSampleT(lessonId: String) = db.samples().lastT(lessonId)

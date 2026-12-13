@@ -1,5 +1,6 @@
 package lv.macibu.telemetry.recording
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -15,6 +17,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,7 +62,16 @@ import java.util.concurrent.Executors
  * - GPS/OBD dropouts are recorded as gaps, never filled with invented values.
  */
 class RecordingService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Any uncaught failure ends the recording cleanly instead of crashing the process (a crash would
+     *  make START_STICKY restart the service and could resume a lesson the instructor ended). */
+    private val crashHandler = CoroutineExceptionHandler { _, e ->
+        LiveBus.state.value = LiveBus.state.value.copy(error = "Recording error: ${e.message ?: e.javaClass.simpleName}")
+        stopSources()
+        stopSelfClean()
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashHandler)
+    /** Set synchronously on the main thread so a double tap / concurrent resume can't begin twice. */
+    @Volatile private var starting = false
     private val pipelineDispatcher = Executors.newSingleThreadExecutor { Thread(it, "fusion") }.asCoroutineDispatcher()
     private val input = Channel<Any>(Channel.UNLIMITED)
     private var pipelineJob: Job? = null
@@ -78,20 +90,43 @@ class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
         when (intent?.action) {
-            ACTION_START -> if (pipelineJob == null) scope.launch {
-                val now = System.currentTimeMillis()
-                val l = container.lessons.startLesson(
-                    intent.getStringExtra(EXTRA_STUDENT)!!, intent.getStringExtra(EXTRA_INSTRUCTOR)!!,
-                    intent.getStringExtra(EXTRA_CAR), intent.getBooleanExtra(EXTRA_DEMO, false), now,
-                )
-                begin(l, recoveredGapS = null)
+            ACTION_START -> {
+                val demo = intent.getBooleanExtra(EXTRA_DEMO, false)
+                // Live lessons are only started with location granted (UI), demo may run without it.
+                if (!tryForeground() && !demo) {
+                    LiveBus.state.value = LiveState(error = "Recording needs location access")
+                    stopSelfClean()
+                    return START_NOT_STICKY
+                }
+                if (pipelineJob == null && !starting) {
+                    starting = true
+                    scope.launch {
+                        try {
+                            val l = container.lessons.startLesson(
+                                intent.getStringExtra(EXTRA_STUDENT)!!, intent.getStringExtra(EXTRA_INSTRUCTOR)!!,
+                                intent.getStringExtra(EXTRA_CAR), demo, System.currentTimeMillis(),
+                            )
+                            begin(l, recoveredGapS = null)
+                        } finally {
+                            starting = false
+                        }
+                    }
+                }
             }
             ACTION_STOP -> scope.launch { finish() }
             ACTION_LIMIT -> input.trySend(LimitCmd(intent.getIntExtra(EXTRA_LIMIT, -1).takeIf { it > 0 }))
             ACTION_RECALIBRATE -> input.trySend(RecalibrateCmd)
-            else -> if (pipelineJob == null) scope.launch { resumeIfNeeded() } // sticky restart / boot / app start
+            // Sticky restart / boot / app start. Started with plain startService: the service only goes
+            // foreground if there really is a lesson to resume (see resumeIfNeeded).
+            else -> {
+                // Started with startForegroundService (boot on Android < 14): startForeground is mandatory.
+                if (intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true) tryForeground()
+                if (pipelineJob == null && !starting) {
+                    starting = true
+                    scope.launch { try { resumeIfNeeded() } finally { starting = false } }
+                }
+            }
         }
         return START_STICKY
     }
@@ -104,19 +139,46 @@ class RecordingService : Service() {
         if (gap > RESUME_WINDOW_MS || active.isDemo) {
             container.lessons.finish(active.id, last)
             stopSelfClean()
-        } else {
-            container.lessons.markRecovered(active)
-            begin(active.copy(recoveries = active.recoveries + 1), recoveredGapS = gap / 1000)
+            return
         }
+        // Android 12+ may refuse a foreground start from the background, and 14+ refuses a location
+        // service without the permission. Then the lesson stays open and is resumed when the app is
+        // opened (still within the resume window), or closed later.
+        val fg = withContext(Dispatchers.Main) { tryForeground() }
+        if (!fg) { stopSelfClean(); return }
+        container.lessons.markRecovered(active)
+        begin(active.copy(recoveries = active.recoveries + 1), recoveredGapS = gap / 1000)
     }
 
-    private fun goForeground() {
+    private fun hasLocationPermission() = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        .any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun hasBluetoothConnect() = Build.VERSION.SDK_INT < 31 ||
+        ContextCompat.checkSelfPermission(this, "android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Promotes the service to foreground with only the types whose permissions are granted (Android 14+
+     * throws otherwise). Returns false if the system refuses; the caller then must not record.
+     */
+    private fun tryForeground(): Boolean {
+        if (!hasLocationPermission()) return false
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW))
         }
-        val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, notification("Recording lesson"), types)
+        var types = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            types = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (container.settings.obdAddress != null && hasBluetoothConnect()) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        }
+        return try {
+            ServiceCompat.startForeground(this, NOTIF_ID, notification("Recording lesson"), types)
+            true
+        } catch (e: SecurityException) {
+            false
+        } catch (e: IllegalStateException) { // ForegroundServiceStartNotAllowedException (API 31+) extends it
+            false
+        }
     }
 
     private fun notification(text: String): Notification {
@@ -132,6 +194,7 @@ class RecordingService : Service() {
 
     private suspend fun begin(l: LessonEntity, recoveredGapS: Long?) {
         lesson = l
+        wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dst:recording").apply { acquire(4 * 60 * 60 * 1000L) }
         wallOffsetMs = System.currentTimeMillis() - SystemClock.elapsedRealtime()
@@ -162,9 +225,7 @@ class RecordingService : Service() {
         } else {
             sensors = SensorSource(this) { input.trySend(it) }.also { it.start() }
             location = LocationSource(this, { input.trySend(it) }, { used, _ -> satellites = used }).also { it.start() }
-            val btAllowed = Build.VERSION.SDK_INT < 31 ||
-                ContextCompat.checkSelfPermission(this, "android.permission.BLUETOOTH_CONNECT") == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (obdAddress != null && btAllowed) {
+            if (obdAddress != null && hasBluetoothConnect()) {
                 obd = ObdManager(this, { input.trySend(it) }, { SystemClock.elapsedRealtime() }).also { it.start(scope, obdAddress) }
             }
             pipelineJob = scope.launch(pipelineDispatcher) { runLive(fusion) }
@@ -196,7 +257,8 @@ class RecordingService : Service() {
             if (now - lastFlush >= FLUSH_MS && buffer.isNotEmpty()) {
                 flush(buffer); lastFlush = now
             }
-            delay(10)
+            // Sleep until the next tick instead of polling: readings queue up in [input] meanwhile.
+            delay((nextTick - SystemClock.elapsedRealtime()).coerceIn(1L, TICK_MS))
         } } finally { flush(buffer) }
     }
 
@@ -279,9 +341,16 @@ class RecordingService : Service() {
         pipelineJob?.cancel()
         pipelineJob?.join()
         stopSources()
-        container.lessons.finish(l.id, System.currentTimeMillis())
-        LiveBus.state.value = LiveBus.state.value.copy(status = RecStatus.FINISHED)
+        // lessons.finish marks the lesson FINISHED before analysing and never throws on analysis errors;
+        // the extra guard covers DB failures so a crash can't restart and resume the ended lesson.
+        val error = runCatching { container.lessons.finish(l.id, System.currentTimeMillis()) }
+            .exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }
+        LiveBus.state.value = LiveBus.state.value.copy(
+            status = RecStatus.FINISHED,
+            error = error?.let { "Lesson saved, but the report could not be built: ${it.message}" },
+        )
         lesson = null
+        pipelineJob = null
         container.notifyRecordingChanged()
         container.requestSync()
         stopSelfClean()
@@ -320,19 +389,39 @@ class RecordingService : Service() {
         const val EXTRA_CAR = "car"
         const val EXTRA_DEMO = "demo"
         const val EXTRA_LIMIT = "limit"
+        private const val EXTRA_FOREGROUND = "foreground"
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 42
         private const val TICK_MS = 200L
         private const val FLUSH_MS = 1_000L
         private const val RESUME_WINDOW_MS = 30 * 60 * 1000L
 
-        fun start(ctx: Context, studentId: String, instructorId: String, carId: String?, demo: Boolean) =
-            ContextCompat.startForegroundService(ctx, Intent(ctx, RecordingService::class.java).setAction(ACTION_START)
-                .putExtra(EXTRA_STUDENT, studentId).putExtra(EXTRA_INSTRUCTOR, instructorId).putExtra(EXTRA_CAR, carId).putExtra(EXTRA_DEMO, demo))
+        fun start(ctx: Context, studentId: String, instructorId: String, carId: String?, demo: Boolean) {
+            val i = Intent(ctx, RecordingService::class.java).setAction(ACTION_START)
+                .putExtra(EXTRA_STUDENT, studentId).putExtra(EXTRA_INSTRUCTOR, instructorId).putExtra(EXTRA_CAR, carId).putExtra(EXTRA_DEMO, demo)
+            val located = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                .any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+            // startForegroundService obliges the service to call startForeground, which needs location
+            // on Android 14+. A demo without location runs as a plain service while the app is open.
+            if (located) ContextCompat.startForegroundService(ctx, i) else ctx.startService(i)
+        }
 
         fun command(ctx: Context, action: String, configure: Intent.() -> Unit = {}) =
             ctx.startService(Intent(ctx, RecordingService::class.java).setAction(action).apply(configure))
 
-        fun resume(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, RecordingService::class.java).setAction(ACTION_RESUME))
+        /** Plain start: the service goes foreground only if there is a lesson to resume. */
+        fun resume(ctx: Context) = ctx.startService(Intent(ctx, RecordingService::class.java).setAction(ACTION_RESUME))
+
+        /**
+         * After power-on (head unit switched on with the ignition). Background starts need
+         * startForegroundService; Android 14+ forbids a location service from BOOT_COMPLETED, so there
+         * the lesson is resumed when the app is opened instead.
+         */
+        fun resumeFromBoot(ctx: Context) {
+            val located = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                .any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+            if (Build.VERSION.SDK_INT >= 34 || !located) return
+            ContextCompat.startForegroundService(ctx, Intent(ctx, RecordingService::class.java).setAction(ACTION_RESUME).putExtra(EXTRA_FOREGROUND, true))
+        }
     }
 }

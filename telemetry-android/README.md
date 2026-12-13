@@ -45,9 +45,12 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties   # или перемен
 
 ### Подпись релиза
 
-`release` сейчас подписывается debug-ключом, чтобы сборка работала «из коробки». Для реального
-распространения создайте свой ключ (`keytool -genkeypair -v -keystore school.keystore ...`), добавьте
-`signingConfigs { create("release") { ... } }` в `app/build.gradle.kts` и **не коммитьте** keystore.
+Создайте свой ключ один раз (`keytool -genkeypair -v -keystore school.keystore -alias school -keyalg RSA -validity 10000`)
+и передайте его сборке переменными окружения или свойствами Gradle: `RELEASE_STORE_FILE`,
+`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`. Без них `release`
+подписывается debug-ключом и Gradle печатает предупреждение. **Не коммитьте** keystore и храните его
+копию: обновление, подписанное другим ключом, не установится поверх — придётся удалить приложение
+вместе с неотправленными занятиями. Поэтому ключ нужно завести до раздачи APK на магнитолы.
 
 ## Установка на магнитолу
 

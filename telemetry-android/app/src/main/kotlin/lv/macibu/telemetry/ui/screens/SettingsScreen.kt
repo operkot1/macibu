@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import lv.macibu.telemetry.AppContainer
 import lv.macibu.telemetry.core.auth.Permission
+import lv.macibu.telemetry.data.repo.Settings
 import lv.macibu.telemetry.demo.DemoSeeder
 import lv.macibu.telemetry.recording.ObdManager
 import lv.macibu.telemetry.sync.SyncWorker
@@ -54,6 +55,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var demoSpeed by remember { mutableStateOf(container.demoSpeedFactor) }
+    var retention by remember { mutableStateOf(container.settings.rawRetentionDays) }
     val syncStatus by container.settings.lastSyncStatus.collectAsState()
     val btLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         devices = if (ok) ObdManager.bondedDevices(ctx) else emptyList()
@@ -120,6 +122,30 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLogout: () -> 
                     SecondaryButton("Sync now") { container.requestSync(); message = "Sync queued" }
                 }
                 Text("Status: ${syncStatus ?: "never synced"}", color = C.Muted)
+            }
+            if (session.role == lv.macibu.telemetry.core.auth.Role.ADMIN) {
+                Card(Modifier.fillMaxWidth()) {
+                    Text("Raw data storage", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Raw sensor data takes about 5 MB per lesson hour. After a lesson has been sent to the server, its raw data " +
+                            "is kept on this device for the chosen period and then deleted. Reports and scores stay; old lessons then " +
+                            "show no map, charts or event re-marking. Lessons not yet sent are never deleted.",
+                        color = C.Muted,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Settings.RAW_RETENTION_CHOICES.forEach { d ->
+                            FilterChip(
+                                retention == d,
+                                {
+                                    retention = d
+                                    container.settings.rawRetentionDays = d
+                                    scope.launch { val n = container.retention.purge(); if (n > 0) message = "Deleted $n old raw samples" }
+                                },
+                                label = { Text(if (d == 0) "Keep forever" else "$d days") },
+                            )
+                        }
+                    }
+                }
             }
             Card(Modifier.fillMaxWidth()) {
                 Text("Testing without a car", style = MaterialTheme.typography.titleLarge)

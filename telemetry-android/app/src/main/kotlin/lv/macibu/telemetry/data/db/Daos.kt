@@ -70,6 +70,20 @@ interface SampleDao {
     @Query("SELECT * FROM samples WHERE lessonId = :lessonId AND synced = 0 ORDER BY tMs LIMIT :limit") suspend fun unsynced(lessonId: String, limit: Int): List<SampleEntity>
     @Query("UPDATE samples SET synced = 1 WHERE rowId IN (:ids)") suspend fun markSynced(ids: List<Long>)
     @Query("DELETE FROM samples WHERE lessonId IN (SELECT id FROM lessons WHERE isDemo = 1)") suspend fun deleteDemo()
+
+    /**
+     * Raw-data retention: deletes samples of real lessons that finished before [cutoffMs], whose lesson row is
+     * synced (dirty = 0) and none of whose samples are still waiting to be sent. Recording, unsynced and demo
+     * lessons are never touched. Returns the number of deleted rows.
+     */
+    @Query(
+        """DELETE FROM samples WHERE lessonId IN (
+            SELECT l.id FROM lessons l
+            WHERE l.status = '${LessonStatus.FINISHED}' AND l.dirty = 0 AND l.isDemo = 0 AND l.endMs IS NOT NULL AND l.endMs < :cutoffMs
+              AND NOT EXISTS (SELECT 1 FROM samples s WHERE s.lessonId = l.id AND s.synced = 0)
+        )""",
+    )
+    suspend fun deleteSyncedOlderThan(cutoffMs: Long): Int
 }
 
 @Dao

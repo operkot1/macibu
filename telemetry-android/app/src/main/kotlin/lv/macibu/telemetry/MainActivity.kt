@@ -22,6 +22,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import lv.macibu.telemetry.core.auth.Role
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import lv.macibu.telemetry.recording.LiveBus
 import lv.macibu.telemetry.recording.RecStatus
 import lv.macibu.telemetry.recording.RecordingService
@@ -38,13 +40,21 @@ import lv.macibu.telemetry.ui.theme.C
 import lv.macibu.telemetry.ui.theme.TelemetryTheme
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as TelemetryApp).container
+
+    /** Any touch counts as activity for the idle sign-out (the screen itself never sleeps). */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        container.sessions.onUserInteraction()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A dashboard must not go dark mid-lesson.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // If a lesson was interrupted (crash, power loss), the service resumes or closes it.
         runCatching { RecordingService.resume(this) }
-        val container = (application as TelemetryApp).container
+        val container = container
         setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) { AppNav(container) }
@@ -57,14 +67,28 @@ class MainActivity : ComponentActivity() {
 fun AppNav(container: AppContainer) {
     val nav = rememberNavController()
     val session by container.sessions.session.collectAsState()
-    val live by LiveBus.readOnly.collectAsState()
+    // Only the status matters here; collecting the whole LiveState would recompose the app root at 5 Hz.
+    val liveStatus by remember { LiveBus.readOnly.map { it.status }.distinctUntilChanged() }.collectAsState(RecStatus.IDLE)
     var start by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { start = if (container.sessions.needsSetup()) "setup" else "login" }
     val startDest = start ?: return
 
     // Recording in progress → keep the instructor on the dashboard.
-    LaunchedEffect(live.status, session) {
-        if (session != null && live.status == RecStatus.RECORDING && nav.currentDestination?.route != "drive") nav.navigate("drive")
+    LaunchedEffect(liveStatus, session) {
+        if (session != null && liveStatus == RecStatus.RECORDING && nav.currentDestination?.route != "drive") nav.navigate("drive")
+    }
+
+    // Shared head unit: sign out after 20 min without touches, never during a recording.
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            container.sessions.signOutIfIdle(liveStatus == RecStatus.RECORDING)
+        }
+    }
+    // Session gone (idle sign-out, logout) → back to the login screen from wherever we are.
+    LaunchedEffect(session) {
+        val route = nav.currentDestination?.route
+        if (session == null && route != null && route != "login" && route != "setup") nav.navigate("login") { popUpTo(0) }
     }
 
     NavHost(nav, startDestination = startDest) {

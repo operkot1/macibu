@@ -30,9 +30,9 @@ class LiveTelemetryTest {
         assertTrue(abs(snap.maxKmh!! - stats.maxSpeedKmh!!) < 1f, "max ${snap.maxKmh} vs ${stats.maxSpeedKmh}")
         assertTrue(snap.avgMovingKmh!! in 10f..snap.maxKmh!!)
         assertTrue(snap.peakBrake!! > 3f && snap.peakAccel!! > 1f && snap.peakLeft!! > 1f && snap.peakRight!! > 1f, "$snap")
-        val span = snap.history.last().tMs - snap.history.first().tMs
-        assertTrue(span in 25_000..30_000, "history keeps ~30 s, got $span ms")
-        assertTrue(snap.route.size > 20, "route is drawn")
+        assertEquals(25, snap.history.size, "snapshot copies only the drawn trail (5 s at 5 Hz)")
+        assertEquals(full.last().tMs, snap.history.last().tMs, "trail ends at the newest sample")
+        assertTrue(live.route().size > 20, "route is kept for on-demand use")
         assertEquals(QualityLevel.GOOD, snap.quality.lateralQuality, "gyro present in the standard demo")
     }
 

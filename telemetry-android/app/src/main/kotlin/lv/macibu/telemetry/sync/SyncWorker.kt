@@ -37,7 +37,7 @@ class SyncApi(private val baseUrl: String, private val token: String?) {
         try {
             GZIPOutputStream(c.outputStream).use { it.write(AppJson.encodeToString(reqSer, body).toByteArray()) }
             if (c.responseCode == 401) throw AuthExpired()
-            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            if (c.responseCode !in 200..299) throw HttpError(c.responseCode)
             return AppJson.decodeFromString(resSer, c.inputStream.bufferedReader().readText())
         } finally {
             c.disconnect()
@@ -52,7 +52,7 @@ class SyncApi(private val baseUrl: String, private val token: String?) {
         }
         try {
             if (c.responseCode == 401) throw AuthExpired()
-            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            if (c.responseCode !in 200..299) throw HttpError(c.responseCode)
             return AppJson.decodeFromString(resSer, c.inputStream.bufferedReader().readText())
         } finally {
             c.disconnect()
@@ -60,6 +60,11 @@ class SyncApi(private val baseUrl: String, private val token: String?) {
     }
 
     class AuthExpired : IOException("auth expired")
+
+    /** Non-2xx answer. [permanent]: retrying the same request will not help (validation, ownership…). */
+    class HttpError(val code: Int) : IOException("HTTP $code") {
+        val permanent get() = code in 400..499 && code != 401 && code != 408 && code != 429
+    }
 }
 
 /**
@@ -81,8 +86,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val cars = db.cars().dirty()
             val lessons = db.lessons().dirtyFinished()
             var batches = 0
+            val problems = mutableListOf<String>()
             // Nothing to send = no push call (a student account may only pull; the server answers 403 to a push).
-            if (users.isNotEmpty() || cars.isNotEmpty()) api.post(
+            if (users.isNotEmpty() || cars.isNotEmpty()) try { api.post(
                 "/api/v1/sync/push",
                 PushRequest(
                     lessons = emptyList(), sampleBatches = emptyList(),
@@ -94,7 +100,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             )
             db.users().markClean(users.map { it.id })
             db.cars().markClean(cars.map { it.id })
-            for (l in lessons) {
+            } catch (e: Exception) {
+                // A refused user/car change must not hold back the lessons: report it and go on.
+                if (!isPermanent(e)) throw e
+                problems += "users/cars refused (${e.message})"
+            }
+            var sent = 0
+            for (l in lessons) try {
                 // Samples first, in batches; the lesson is marked clean only after all batches are accepted.
                 var seq = 0
                 while (true) {
@@ -113,13 +125,20 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     PushRequest.serializer(), PushResponse.serializer(),
                 )
                 db.lessons().markClean(l.id, l.updatedAtMs)
+                sent++
+            } catch (e: Exception) {
+                // One lesson the server refuses (e.g. 403: recorded under another instructor's account on a
+                // shared head unit) is skipped; the others keep syncing. It stays local and is retried later.
+                if (!isPermanent(e)) throw e
+                problems += "lesson ${l.id.take(8)} refused (${e.message})"
             }
             // Pull after push: our own changes are on the server first, so they cannot be overwritten by older copies.
             val pulled = pullAll(api, c.settings, PullApplier(db))
             val conflicts = if (pulled.loginConflicts > 0) ", login conflicts: ${pulled.loginConflicts}" else ""
             c.settings.setSyncStatus(
-                "OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: sent ${lessons.size} lessons in $batches batches; " +
-                    "received ${pulled.lessons} lessons, ${pulled.users} users, ${pulled.cars} cars$conflicts",
+                "OK ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())}: sent $sent lessons in $batches batches; " +
+                    "received ${pulled.lessons} lessons, ${pulled.users} users, ${pulled.cars} cars$conflicts" +
+                    if (problems.isEmpty()) "" else ". Not accepted by the server: ${problems.joinToString("; ")}",
             )
             Result.success()
         } catch (e: SyncApi.AuthExpired) {
@@ -127,10 +146,19 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             c.settings.setSyncStatus("Server session expired — sign in again")
             Result.failure()
         } catch (e: Exception) {
-            c.settings.setSyncStatus("No connection (${e.message}) — will retry later, data is saved locally")
-            Result.retry()
+            if (isPermanent(e)) {
+                c.settings.setSyncStatus("Server refused the request (${e.message}). Data is saved locally; check the server settings")
+                Result.failure()
+            } else {
+                c.settings.setSyncStatus("No connection (${e.message}) — will retry later, data is saved locally")
+                Result.retry()
+            }
         }
     }
+
+    /** Errors that the same request will hit again: 4xx (except auth/timeout/rate limit) and unreadable answers. */
+    private fun isPermanent(e: Exception) =
+        (e is SyncApi.HttpError && e.permanent) || e is kotlinx.serialization.SerializationException
 
     companion object {
         /** Pages through the server change feed; the cursor is saved after each applied page, so an interrupted pull resumes. */

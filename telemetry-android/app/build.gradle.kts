@@ -21,13 +21,32 @@ android {
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"\"")
     }
 
+    // Release signing comes from the environment or Gradle properties (never from the repository):
+    // RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD.
+    // Without them the release APK is signed with the debug key and a warning is printed. Switching keys
+    // later means reinstalling the app, which wipes unsynced lessons, so set this up before deployment.
+    val releaseProp = { name: String -> (findProperty(name) as String?) ?: System.getenv(name) }
+    val releaseStore = releaseProp("RELEASE_STORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = releaseStore
+            storePassword = releaseProp("RELEASE_STORE_PASSWORD")
+            keyAlias = releaseProp("RELEASE_KEY_ALIAS")
+            keyPassword = releaseProp("RELEASE_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Release signing is configured by the school (see README → «Подпись релиза»).
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseStore != null) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn("WARNING: RELEASE_STORE_FILE is not set: the release APK is signed with the DEBUG key. Do not distribute it to head units.")
+                signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {
@@ -41,6 +60,9 @@ android {
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
+    // Exported Room schemas for MigrationTestHelper (see MigrationHarnessTest). AGP does not merge
+    // test-source-set assets into Robolectric unit tests, so they go to debug assets (a few KB, debug APK only).
+    sourceSets.getByName("debug").assets.srcDir("$projectDir/schemas")
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
@@ -88,6 +110,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.junit)
+    testImplementation(libs.room.testing)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)

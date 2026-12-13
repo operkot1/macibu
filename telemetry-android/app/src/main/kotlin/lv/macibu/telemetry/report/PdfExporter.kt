@@ -89,6 +89,9 @@ class PdfExporter(private val context: Context) {
         }
         finishPage()
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+        // Shared PDFs only need to live until the share sheet has handed them over: drop old ones.
+        val cutoff = System.currentTimeMillis() - 24 * 3600_000L
+        dir.listFiles()?.forEach { old -> if (old.lastModified() < cutoff) old.delete() }
         val f = File(dir, "lesson-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(d.lesson.startMs))}-${d.lesson.id.take(8)}.pdf")
         f.outputStream().use { doc.writeTo(it) }
         doc.close()

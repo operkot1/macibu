@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +39,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import lv.macibu.telemetry.AppContainer
 import lv.macibu.telemetry.core.analysis.MomentInspector
+import lv.macibu.telemetry.core.auth.AccessPolicy
+import lv.macibu.telemetry.core.auth.Permission
 import lv.macibu.telemetry.core.model.DrivingEvent
 import lv.macibu.telemetry.core.model.ReviewStatus
 import lv.macibu.telemetry.core.model.Severity
@@ -46,6 +49,7 @@ import lv.macibu.telemetry.report.PdfExporter
 import lv.macibu.telemetry.ui.components.BigButton
 import lv.macibu.telemetry.ui.components.Card
 import lv.macibu.telemetry.ui.components.ChartMarker
+import lv.macibu.telemetry.ui.components.ChartSeries
 import lv.macibu.telemetry.ui.components.DemoBadge
 import lv.macibu.telemetry.ui.components.RouteMap
 import lv.macibu.telemetry.ui.components.ScoreCircle
@@ -62,6 +66,8 @@ import java.util.Locale
 
 private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 private val dateFmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
+private val LONG_THRESHOLDS = floatArrayOf(-3f, 2.5f)
+private val LAT_THRESHOLDS = floatArrayOf(-3f, 3f)
 
 private fun eventColor(e: DrivingEvent) = when {
     e.review == ReviewStatus.JUSTIFIED -> C.Muted
@@ -75,19 +81,25 @@ private fun eventColor(e: DrivingEvent) = when {
 fun ReportScreen(container: AppContainer, lessonId: String, onBack: () -> Unit, onProgress: (String) -> Unit) {
     var details by remember { mutableStateOf<LessonDetails?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
     var cursor by remember { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    LaunchedEffect(lessonId, reload) {
+    LaunchedEffect(lessonId) {
         runCatching { container.lessons.details(lessonId) }.onSuccess { details = it }.onFailure { error = it.message }
     }
+    // After an edit only the lesson row, report and comparison are re-read; the (large, encrypted)
+    // samples already in memory are kept.
+    fun refresh(d: LessonDetails) = scope.launch {
+        runCatching { container.lessons.refreshDetails(d) }.onSuccess { details = it }.onFailure { error = it.message }
+    }
+    val session by container.sessions.session.collectAsStateWithLifecycle()
+    val canExport = session?.let { AccessPolicy.has(it.role, Permission.EXPORT_REPORTS) } == true
     val d = details
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Lesson report", onBack) {
             if (d != null) {
                 SecondaryButton("Student progress") { onProgress(d.lesson.studentId) }
-                SecondaryButton("PDF") {
+                if (canExport) SecondaryButton("PDF") {
                     scope.launch {
                         val f = withContext(Dispatchers.IO) { PdfExporter(ctx).export(d) }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
@@ -101,8 +113,8 @@ fun ReportScreen(container: AppContainer, lessonId: String, onBack: () -> Unit, 
         if (d == null) { CircularProgressIndicator(Modifier.padding(32.dp)); return }
         ReportBody(
             d, cursor, { cursor = it },
-            onReview = { e, status -> scope.launch { container.lessons.setReview(d.lesson.id, e.id, status); reload++ } },
-            onSaveGrade = { g, c -> scope.launch { container.lessons.setGradeAndComment(d.lesson.id, g, c); container.requestSync(); reload++ } },
+            onReview = { e, status -> scope.launch { container.lessons.setReview(d.lesson.id, e.id, status); refresh(d) } },
+            onSaveGrade = { g, c -> scope.launch { container.lessons.setGradeAndComment(d.lesson.id, g, c); container.requestSync(); refresh(d) } },
         )
     }
 }
@@ -122,6 +134,12 @@ fun ReportBody(
         val r = d.report
         val events = r?.events ?: emptyList()
         val moment = cursor?.let { MomentInspector.at(d.samples, events, it) }
+        // Chart series are built once per sample list and downsampled (min/max, peaks kept): an hour
+        // of 5 Hz data is ~18k samples, far more than the chart has pixels.
+        val speedSeries = remember(d.samples) { ChartSeries.of(d.samples, time = { it.tMs }) { s -> s.speedMps?.times(3.6f) } }
+        val longSeries = remember(d.samples) { ChartSeries.of(d.samples, time = { it.tMs }) { s -> s.longAccMps2 } }
+        val latSeries = remember(d.samples) { ChartSeries.of(d.samples, time = { it.tMs }) { s -> s.latAccMps2 } }
+        val markers = remember(events) { events.map { ChartMarker((it.startMs + it.endMs) / 2, eventColor(it)) } }
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Card(Modifier.fillMaxWidth()) {
@@ -157,27 +175,26 @@ fun ReportBody(
                     }
                 }
                 item { CategoriesCard(d) }
-                if (d.hasRawData) item {
+                if (d.hasRawData) item(key = "map") {
                     Card(Modifier.fillMaxWidth()) {
                         Text("Route and events", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(8.dp))
                         if (showMap) RouteMap(d.samples, events, cursor = moment?.sample, onEventClick = { setCursor((it.startMs + it.endMs) / 2) })
                     }
                 }
-                if (d.hasRawData) item { MomentCard(d, cursor, moment, onCursor = { setCursor(it) }) }
-                if (d.hasRawData) item {
-                    val markers = events.map { ChartMarker((it.startMs + it.endMs) / 2, eventColor(it)) }
+                if (d.hasRawData) item(key = "moment") { MomentCard(d, cursor, moment, onCursor = { setCursor(it) }) }
+                if (d.hasRawData) item(key = "charts") {
                     Card(Modifier.fillMaxWidth()) {
                         Text("Speed, km/h", style = MaterialTheme.typography.titleMedium)
-                        TimeChart(d.samples.mapNotNull { s -> s.speedMps?.let { s.tMs to it * 3.6f } }, markers = markers, cursorMs = cursor, onSelect = { setCursor(it) })
+                        TimeChart(speedSeries, markers = markers, cursorMs = cursor, onSelect = { setCursor(it) })
                         Spacer(Modifier.height(10.dp))
                         Text("Acceleration (+) and braking (−), m/s²", style = MaterialTheme.typography.titleMedium)
-                        TimeChart(d.samples.mapNotNull { s -> s.longAccMps2?.let { s.tMs to it } }, color = C.Accent, symmetric = true,
-                            markers = markers, cursorMs = cursor, thresholds = listOf(-3f, 2.5f), onSelect = { setCursor(it) })
+                        TimeChart(longSeries, color = C.Accent, symmetric = true,
+                            markers = markers, cursorMs = cursor, thresholds = LONG_THRESHOLDS, onSelect = { setCursor(it) })
                         Spacer(Modifier.height(10.dp))
                         Text("Lateral acceleration, m/s²", style = MaterialTheme.typography.titleMedium)
-                        TimeChart(d.samples.mapNotNull { s -> s.latAccMps2?.let { s.tMs to it } }, color = C.Warn, symmetric = true,
-                            markers = markers, cursorMs = cursor, thresholds = listOf(-3f, 3f), onSelect = { setCursor(it) })
+                        TimeChart(latSeries, color = C.Warn, symmetric = true,
+                            markers = markers, cursorMs = cursor, thresholds = LAT_THRESHOLDS, onSelect = { setCursor(it) })
                     }
                 }
                 item { Text("Events (${events.size})", style = MaterialTheme.typography.titleLarge) }

@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,47 +64,66 @@ class ObdManager(private val context: Context, private val onReading: (ObdReadin
     private val _info = MutableStateFlow<String?>(null)
     val info: StateFlow<String?> = _info
     private var job: Job? = null
+    /** The socket currently connecting or connected; closed from [stop] to unblock connect()/read(). */
+    @Volatile private var activeSocket: BluetoothSocket? = null
 
     fun start(scope: CoroutineScope, address: String) {
-        job?.cancel()
+        stop()
         job = scope.launch(Dispatchers.IO) {
             var backoff = 2_000L
-            while (isActive) {
-                var client: Elm327Client? = null
-                try {
-                    _state.value = ObdState.CONNECTING
-                    val socket = connect(address)
-                    client = Elm327Client(BluetoothObdTransport(socket))
-                    _state.value = ObdState.INITIALIZING
-                    if (!client.initialize()) {
-                        _state.value = ObdState.NO_ECU
-                        _info.value = "Adapter ${client.adapterVersion ?: ""} cannot see the ECU (ignition off?)"
-                        client.close()
-                        delay(10_000)
-                        continue
+            try {
+                while (isActive) {
+                    var client: Elm327Client? = null
+                    try {
+                        _state.value = ObdState.CONNECTING
+                        val socket = connect(address)
+                        client = Elm327Client(BluetoothObdTransport(socket))
+                        _state.value = ObdState.INITIALIZING
+                        if (!client.initialize()) {
+                            _state.value = ObdState.NO_ECU
+                            _info.value = "Adapter ${client.adapterVersion ?: ""} cannot see the ECU (ignition off?)"
+                            closeQuietly(client)
+                            client = null
+                            delay(10_000)
+                            continue
+                        }
+                        _info.value = "${client.adapterVersion ?: "ELM327"}, PID: ${client.supported.size}"
+                        _state.value = ObdState.READY
+                        backoff = 2_000L
+                        while (isActive) onReading(client.poll(clock()))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (!isActive) break
+                        _state.value = ObdState.ERROR
+                        _info.value = e.message
+                        closeQuietly(client)
+                        client = null
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(30_000)
+                    } finally {
+                        // Cheap ELM327 clones accept a single connection: never leave one open.
+                        closeQuietly(client)
+                        activeSocket?.let { runCatching { it.close() } }
+                        activeSocket = null
                     }
-                    _info.value = "${client.adapterVersion ?: "ELM327"}, PID: ${client.supported.size}"
-                    _state.value = ObdState.READY
-                    backoff = 2_000L
-                    while (isActive) onReading(client.poll(clock()))
-                } catch (e: Exception) {
-                    if (!isActive) break
-                    _state.value = ObdState.ERROR
-                    _info.value = e.message
-                    client?.close()
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(30_000)
                 }
+            } finally {
+                _state.value = ObdState.DISCONNECTED
             }
-            _state.value = ObdState.DISCONNECTED
         }
     }
 
     fun stop() {
         job?.cancel()
         job = null
+        // Closing the socket interrupts a blocking connect() or read() that cancellation cannot reach.
+        activeSocket?.let { runCatching { it.close() } }
+        activeSocket = null
         _state.value = ObdState.DISCONNECTED
     }
+
+    private fun closeQuietly(client: Elm327Client?) { runCatching { client?.close() } }
 
     @SuppressLint("MissingPermission") // BLUETOOTH_CONNECT is requested by the UI before pairing.
     private fun connect(address: String): BluetoothSocket {
@@ -120,12 +140,16 @@ class ObdManager(private val context: Context, private val onReading: (ObdReadin
         )
         var last: Exception? = null
         for (make in attempts) {
+            var s: BluetoothSocket? = null
             try {
-                val s = make()
+                s = make()
+                activeSocket = s
                 s.connect()
                 return s
             } catch (e: Exception) {
                 last = e
+                runCatching { s?.close() } // a failed attempt must not keep the adapter busy
+                activeSocket = null
             }
         }
         throw IOException("Could not connect to OBD2: ${last?.message}")

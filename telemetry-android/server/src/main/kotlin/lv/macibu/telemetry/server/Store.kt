@@ -14,7 +14,10 @@ import java.sql.Types
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
-data class StoredUser(val id: String, val schoolId: String, val role: String, val login: String, val passwordHash: String?, val active: Boolean)
+data class StoredUser(
+    val id: String, val schoolId: String, val role: String, val login: String, val passwordHash: String?, val active: Boolean,
+    val instructorId: String? = null,
+)
 
 /** Persistence port. [PostgresStore] in production, [InMemoryStore] in route tests. */
 interface Store {
@@ -80,9 +83,11 @@ class PostgresStore(private val ds: DataSource) : Store {
     override fun userById(id: String): StoredUser? = userWhere("id = ?", id)
 
     private fun userWhere(cond: String, arg: String): StoredUser? = tx { c ->
-        c.prepareStatement("SELECT id, school_id, role, login, password_hash, active FROM users WHERE $cond").use { ps ->
+        c.prepareStatement("SELECT id, school_id, role, login, password_hash, active, instructor_id FROM users WHERE $cond").use { ps ->
             ps.setString(1, arg)
-            ps.executeQuery().use { rs -> if (rs.next()) StoredUser(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6)) else null }
+            ps.executeQuery().use { rs ->
+                if (rs.next()) StoredUser(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getString(7)) else null
+            }
         }
     }
 
@@ -234,7 +239,7 @@ class InMemoryStore : Store {
     override fun ensureSchool(id: String, name: String) { schools.putIfAbsent(id, name) }
     override fun userByLogin(login: String) = users.values.firstOrNull { it.first.login == login.lowercase() }?.let { stored(it) }
     override fun userById(id: String) = users[id]?.let { stored(it) }
-    private fun stored(p: Pair<UserDto, String?>) = p.let { (u, h) -> StoredUser(u.id, u.schoolId, u.role, u.login, h, u.active) }
+    private fun stored(p: Pair<UserDto, String?>) = p.let { (u, h) -> StoredUser(u.id, u.schoolId, u.role, u.login, h, u.active, u.instructorId) }
     override fun createUser(u: UserDto, passwordHash: String?) = synchronized(lock) {
         users[u.id] = u.copy(login = u.login.lowercase()) to (passwordHash ?: users[u.id]?.second); bump("u:${u.id}")
     }

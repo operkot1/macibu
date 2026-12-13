@@ -61,8 +61,8 @@ data class LiveSnapshot(
     val peakBrake: Float? = null,
     val peakLeft: Float? = null,
     val peakRight: Float? = null,
+    /** Most recent acceleration points (oldest → newest), only as many as the dashboard draws. */
     val history: List<GPoint> = emptyList(),
-    val route: List<RoutePoint> = emptyList(),
     val quality: DataQuality = DataQuality(SpeedSource.NONE, null, null, AccelSource.NONE, LateralSource.NONE, null),
 )
 
@@ -82,11 +82,15 @@ data class LivePreview(
 
 /**
  * Accumulates the live lesson for the dashboard: distance, speeds, acceleration peaks, a short
- * history for the G-force trail and chart, a decimated route for the mini map, and data quality.
+ * history for the G-force trail, a decimated route (on request, [route]) and data quality.
  * Not thread-safe: fed from the recording pipeline thread only.
+ *
+ * [snapshot] runs at 5 Hz, so it copies only what the screen draws: the last [snapshotHistoryPoints]
+ * history points and no route.
  */
 class LiveTelemetry(
     private val historyMs: Long = 30_000,
+    private val snapshotHistoryPoints: Int = 25,
     private val routeMinStepM: Double = 8.0,
     private val gpsWindowMs: Long = 10_000,
 ) {
@@ -165,8 +169,7 @@ class LiveTelemetry(
             avgMovingKmh = if (movingS >= 10) (movingDistM / movingS * 3.6).toFloat() else null,
             maxKmh = maxMps?.times(3.6f),
             peakAccel = peakAccel, peakBrake = peakBrake, peakLeft = peakLeft, peakRight = peakRight,
-            history = history.toList(),
-            route = route.toList(),
+            history = historyTail(),
             quality = DataQuality(
                 speedSource = s?.speedSource ?: SpeedSource.NONE,
                 gpsAccuracyM = s?.gpsAccuracyM,
@@ -177,6 +180,14 @@ class LiveTelemetry(
             ),
         )
     }
+
+    private fun historyTail(): List<GPoint> {
+        val from = (history.size - snapshotHistoryPoints).coerceAtLeast(0)
+        return ArrayList<GPoint>(history.size - from).also { out -> for (i in from until history.size) out += history[i] }
+    }
+
+    /** Decimated route so far (a copy). Not part of [snapshot] to keep the 5 Hz path cheap. */
+    fun route(): List<RoutePoint> = ArrayList(route)
 
     /** Runs the full analysis on the lesson so far. Call off the UI/pipeline thread with a [copySamples] result. */
     fun copySamples(): List<TelemetrySample> = ArrayList(all)

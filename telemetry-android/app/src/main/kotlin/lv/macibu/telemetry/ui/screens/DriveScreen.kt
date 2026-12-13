@@ -28,7 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,7 +67,7 @@ private val LIMITS = listOf<Int?>(null, 30, 50, 70, 90, 110)
  */
 @Composable
 fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, onFinished: (String) -> Unit) {
-    val s by LiveBus.readOnly.collectAsState()
+    val s by LiveBus.readOnly.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     LaunchedEffect(s.status) {
         if (s.status == RecStatus.FINISHED) s.lessonId?.let { id ->

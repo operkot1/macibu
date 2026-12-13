@@ -1,6 +1,9 @@
 package lv.macibu.telemetry.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,16 +55,27 @@ fun InstructorHome(container: AppContainer, nav: NavController) {
     val ctx = LocalContext.current
 
     val permissions = buildList {
+        // Android 12+ ignores a FINE-only request: both must be asked together; the user may then pick "approximate".
         add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT >= 31 && container.settings.obdAddress != null) add(Manifest.permission.BLUETOOTH_CONNECT)
     }.toTypedArray()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val sid = studentId ?: return@rememberLauncherForActivityResult
-        if (!pendingDemo && res[Manifest.permission.ACCESS_FINE_LOCATION] == false) {
-            message = "Recording is impossible without location access. Allow it in Android settings."
-            return@rememberLauncherForActivityResult
+        if (!pendingDemo) {
+            val fine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (!fine && !coarse) {
+                message = "Recording is impossible without location access. Allow it in Android settings."
+                return@rememberLauncherForActivityResult
+            }
+            if (!fine) {
+                // The drive screen opens right away, so a toast (not the inline message) carries the warning.
+                Toast.makeText(ctx, "Approximate location only: speed and route will be less precise. Allow precise location in Android settings.", Toast.LENGTH_LONG).show()
+            }
         }
+        message = null
         RecordingService.start(ctx, sid, session.userId, carId, pendingDemo)
         nav.navigate("drive")
     }

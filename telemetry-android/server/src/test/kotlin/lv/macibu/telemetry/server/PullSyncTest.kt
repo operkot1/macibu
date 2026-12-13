@@ -138,6 +138,82 @@ class PullSyncTest {
         }
     }
 
+    @Test fun instructorCannotReassignAnotherInstructorsStudent() {
+        for (store in stores()) {
+            val sfx = System.nanoTime().toString()
+            val school = "school-$sfx"
+            val cfg = ServerConfig("x".repeat(40), schoolId = school)
+            bootstrapAdmin(store, cfg, "admin$sfx", "admin12345")
+            store.createUser(UserDto("i-$sfx", school, "INSTRUCTOR", "ivan$sfx", "Ivan", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            store.createUser(UserDto("i2-$sfx", school, "INSTRUCTOR", "petr$sfx", "Petr", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            store.createUser(UserDto("s2-$sfx", school, "STUDENT", "olga$sfx", "Olga", "i2-$sfx", updatedAtMs = 1), null)
+            store.createUser(UserDto("s1-$sfx", school, "STUDENT", "anna$sfx", "Anna", "i-$sfx", updatedAtMs = 1), null)
+            testApplication {
+                application { module(store, cfg) }
+                val itok = login("ivan$sfx", "pass12345").token
+                val push = listOf(
+                    // Takeover attempt: Petr's student moved to Ivan, renamed and deactivated.
+                    UserDto("s2-$sfx", school, "STUDENT", "olga$sfx", "Taken", "i-$sfx", active = false, updatedAtMs = 100),
+                    // Ivan's own student: edits are accepted.
+                    UserDto("s1-$sfx", school, "STUDENT", "anna$sfx", "Anna B.", "i-$sfx", updatedAtMs = 100),
+                    // A new student pretending to belong to Petr is assigned to the creator.
+                    UserDto("n-$sfx", school, "STUDENT", "new$sfx", "New", "i2-$sfx", updatedAtMs = 100),
+                )
+                assertEquals(HttpStatusCode.OK, jsonClient().post("/api/v1/sync/push") { bearerAuth(itok); contentType(ContentType.Application.Json); setBody(PushRequest(emptyList(), emptyList(), push)) }.status)
+                val s2 = store.userById("s2-$sfx")!!
+                assertEquals("i2-$sfx", s2.instructorId); assertTrue(s2.active)
+                val pulled = jsonClient().get("/api/v1/sync/pull?cursor=0") { bearerAuth(itok) }.body<PullResponse>()
+                assertEquals("Olga", pulled.users.first { it.id == "s2-$sfx" }.displayName, "the foreign student is not renamed")
+                assertEquals("Anna B.", pulled.users.first { it.id == "s1-$sfx" }.displayName)
+                assertEquals("i-$sfx", store.userById("n-$sfx")!!.instructorId)
+            }
+        }
+    }
+
+    @Test fun deactivatedOrChangedUserLosesAccessImmediately() {
+        for (store in stores()) {
+            val sfx = System.nanoTime().toString()
+            val school = "school-$sfx"
+            val cfg = ServerConfig("x".repeat(40), schoolId = school)
+            bootstrapAdmin(store, cfg, "admin$sfx", "admin12345")
+            store.createUser(UserDto("i-$sfx", school, "INSTRUCTOR", "ivan$sfx", "Ivan", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            store.createUser(UserDto("i2-$sfx", school, "INSTRUCTOR", "petr$sfx", "Petr", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            testApplication {
+                application { module(store, cfg) }
+                val ivan = login("ivan$sfx", "pass12345").token
+                val petr = login("petr$sfx", "pass12345").token
+                assertEquals(HttpStatusCode.OK, jsonClient().get("/api/v1/sync/pull?cursor=0") { bearerAuth(ivan) }.status)
+                // Admin deactivates Ivan and turns Petr into a student (pushed like the admin device does).
+                val admin = login("admin$sfx", "admin12345").token
+                val change = listOf(
+                    UserDto("i-$sfx", school, "INSTRUCTOR", "ivan$sfx", "Ivan", active = false, updatedAtMs = 50),
+                    UserDto("i2-$sfx", school, "STUDENT", "petr$sfx", "Petr", updatedAtMs = 50),
+                )
+                assertEquals(HttpStatusCode.OK, jsonClient().post("/api/v1/sync/push") { bearerAuth(admin); contentType(ContentType.Application.Json); setBody(PushRequest(emptyList(), emptyList(), change)) }.status)
+                assertEquals(HttpStatusCode.Unauthorized, jsonClient().get("/api/v1/sync/pull?cursor=0") { bearerAuth(ivan) }.status, "deactivated")
+                assertEquals(HttpStatusCode.Unauthorized, jsonClient().get("/api/v1/sync/pull?cursor=0") { bearerAuth(petr) }.status, "role changed")
+            }
+        }
+    }
+
+    @Test fun loginIsThrottledAfterRepeatedFailures() {
+        for (store in stores()) {
+            val sfx = System.nanoTime().toString()
+            val cfg = ServerConfig("x".repeat(40), schoolId = "school-$sfx")
+            bootstrapAdmin(store, cfg, "admin$sfx", "admin12345")
+            store.createUser(UserDto("i-$sfx", cfg.schoolId, "INSTRUCTOR", "ivan$sfx", "Ivan", updatedAtMs = 1), PasswordHasher.hash("pass12345".toCharArray(), 1000))
+            testApplication {
+                application { module(store, cfg) }
+                val c = jsonClient()
+                suspend fun attempt(login: String, pw: String) =
+                    c.post("/api/v1/auth/login") { contentType(ContentType.Application.Json); setBody(LoginRequest(login, pw, "d")) }.status
+                repeat(5) { assertEquals(HttpStatusCode.Unauthorized, attempt("ivan$sfx", "wrong")) }
+                assertEquals(HttpStatusCode.TooManyRequests, attempt("ivan$sfx", "pass12345"), "locked even with the right password")
+                assertEquals(HttpStatusCode.Unauthorized, attempt("nobody$sfx", "whatever1"), "unknown login: same answer as a wrong password")
+            }
+        }
+    }
+
     private fun bootstrapAdminId(store: Store, cfg: ServerConfig, login: String): String {
         bootstrapAdmin(store, cfg, login, "admin12345")
         return store.userByLogin(login)!!.id

@@ -25,23 +25,40 @@ enum class Pid(val code: String, val bytes: Int) {
 
 object ObdParser {
     /**
-     * Parses a mode-01 response such as "41 0C 1A F8" or "410C1AF8" (headers off, spaces on/off).
-     * Returns the data bytes, or null for "NO DATA", "?", errors and mismatched PIDs.
+     * Hex payloads after "41 <pid>" in every ECU answer of a mode-01 response. Handles spaces on/off,
+     * "SEARCHING...", "BUS INIT: ...", error lines (NO DATA, ?, STOPPED, CAN ERROR are skipped), several
+     * ECUs answering, and adapters that keep headers on despite ATH0: 11-bit CAN ("7E8 03 41 0D 32") and
+     * 29-bit ("18DAF110 03 41 0D 32"). The marker is only matched on byte boundaries.
+     */
+    private fun payloads(response: String, marker: String): List<String> {
+        val out = mutableListOf<String>()
+        for (raw in response.uppercase().split('\r', '\n')) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val tokens = line.split(' ').filter { it.isNotEmpty() }
+            val hex = if (tokens.size > 1 && tokens[0].length == 3) {
+                tokens.drop(1).joinToString("") // spaced 11-bit header: drop it, keep byte alignment
+            } else {
+                val h = tokens.joinToString("")
+                if (h.length % 2 == 1 && h.length > 3) h.substring(3) else h // unspaced 11-bit header
+            }
+            if (hex.isEmpty() || !hex.all { it in '0'..'9' || it in 'A'..'F' }) continue
+            var pos = 0
+            while (pos + marker.length <= hex.length) {
+                if (hex.startsWith(marker, pos)) { out += hex.substring(pos + marker.length); break }
+                pos += 2
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses a mode-01 response such as "41 0C 1A F8" or "410C1AF8". Returns the data bytes of the
+     * first ECU that answered, or null for "NO DATA", "?", errors and mismatched PIDs.
      */
     fun dataBytes(response: String, pid: Pid): IntArray? {
-        val lines = response.uppercase().split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-        for (line in lines) {
-            if (line.startsWith("SEARCHING") || line == pid.code || line.startsWith("01")) continue
-            val hex = line.replace(" ", "")
-            if (!hex.all { it in '0'..'9' || it in 'A'..'F' }) continue
-            val marker = "41" + pid.code
-            val pos = hex.indexOf(marker)
-            if (pos < 0) continue
-            val payload = hex.substring(pos + 4)
-            if (payload.length < pid.bytes * 2) continue
-            return IntArray(pid.bytes) { i -> payload.substring(i * 2, i * 2 + 2).toInt(16) }
-        }
-        return null
+        val payload = payloads(response, "41" + pid.code).firstOrNull { it.length >= pid.bytes * 2 } ?: return null
+        return IntArray(pid.bytes) { i -> payload.substring(i * 2, i * 2 + 2).toInt(16) }
     }
 
     fun rpm(b: IntArray) = (b[0] * 256 + b[1]) / 4
@@ -50,14 +67,15 @@ object ObdParser {
     fun coolantC(b: IntArray) = b[0] - 40
     fun engineLoadPct(b: IntArray) = b[0] * 100f / 255f
 
-    /** Parses the "0100"/"0120" supported-PIDs bitmap: returns supported PID numbers. */
+    /** Parses the "0100"/"0120" supported-PIDs bitmap: returns supported PID numbers (union over all ECUs). */
     fun supportedPids(response: String, base: Int): Set<Int> {
-        val hex = response.uppercase().replace(" ", "").replace("\r", "").replace("\n", "")
-        val marker = "41" + "%02X".format(base)
-        val pos = hex.indexOf(marker)
-        if (pos < 0 || hex.length < pos + 12) return emptySet()
-        val bits = hex.substring(pos + 4, pos + 12).toLong(16)
-        return (1..32).filter { bits and (1L shl (32 - it)) != 0L }.map { base + it }.toSet()
+        val out = mutableSetOf<Int>()
+        for (p in payloads(response, "41" + "%02X".format(base))) {
+            if (p.length < 8) continue
+            val bits = p.substring(0, 8).toLong(16)
+            (1..32).filter { bits and (1L shl (32 - it)) != 0L }.forEach { out += base + it }
+        }
+        return out
     }
 }
 

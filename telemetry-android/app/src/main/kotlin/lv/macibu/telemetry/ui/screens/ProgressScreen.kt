@@ -13,13 +13,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import lv.macibu.telemetry.AppContainer
 import lv.macibu.telemetry.core.model.ScoreCategory
 import lv.macibu.telemetry.core.progress.LessonSummary
@@ -36,8 +36,12 @@ import java.util.Locale
 fun ProgressScreen(container: AppContainer, studentId: String, onBack: () -> Unit, onLesson: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     LaunchedEffect(studentId) { name = container.users.byId(studentId)?.displayName ?: "" }
-    val lessons by container.lessons.observeFinishedForStudent(studentId).collectAsState(emptyList())
-    val rows by container.lessons.observeForStudent(studentId).collectAsState(emptyList())
+    // Flows are created once per student: building them inline would restart both Room queries (and
+    // flash an empty list) on every recomposition, e.g. when the period chip changes.
+    val lessonsFlow = remember(studentId) { container.lessons.observeFinishedForStudent(studentId) }
+    val rowsFlow = remember(studentId) { container.lessons.observeForStudent(studentId) }
+    val lessons by lessonsFlow.collectAsStateWithLifecycle(emptyList())
+    val rows by rowsFlow.collectAsStateWithLifecycle(emptyList())
     var period by remember { mutableStateOf(Period.ALL) }
     val summaries = remember(lessons) { lessons.mapNotNull { l -> l.summaryJson?.let { AppJson.decodeFromString<LessonSummary>(it) } } }
     val progress = remember(summaries, period) { ProgressAnalyzer.build(summaries, period, System.currentTimeMillis()) }
