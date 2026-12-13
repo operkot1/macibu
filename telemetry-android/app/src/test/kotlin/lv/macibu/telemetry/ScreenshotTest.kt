@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import lv.macibu.telemetry.core.analysis.LessonComparator
 import lv.macibu.telemetry.core.analysis.TripAnalyzer
@@ -72,39 +70,35 @@ class ScreenshotTest {
             gpsFixAgeS = 0, gpsAccuracyM = last.gpsAccuracyM, satellitesUsed = 9,
             obd = if (gpsOnly) ObdState.DISCONNECTED else ObdState.READY, obdConfigured = !gpsOnly,
             calibration = if (gpsOnly) CalibrationPhase.NO_ACCELEROMETER else CalibrationPhase.COMPLETE, speedLimitKmh = 50,
-            live = snap, preview = LiveTelemetry.preview(samples, last.tMs),
+            live = snap,
             studentName = "Anna Bērziņa", instructorName = "Ivan Petrov", carPlate = "AB-1234",
             hasAccelerometer = !gpsOnly, hasGyroscope = !gpsOnly,
         )
     }
 
-    private fun dashboard(name: String, gpsOnly: Boolean, tab: String? = null) {
+    private fun dashboard(name: String, gpsOnly: Boolean) {
         LiveBus.state.value = liveState(gpsOnly)
         compose.setContent {
             TelemetryTheme {
                 Box(Modifier.fillMaxSize().background(C.Bg)) {
-                    lv.macibu.telemetry.ui.screens.DriveScreen(container = null, showMap = false) {}
+                    lv.macibu.telemetry.ui.screens.DriveScreen(container = null) {}
                 }
             }
         }
-        tab?.let { compose.onNodeWithText(it).performClick() }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(500)
         save(name)
     }
 
     @Test fun driveDashboard() = dashboard("01-drive", gpsOnly = false)
-    @Test fun driveDashboardScore() = dashboard("01b-drive-score", gpsOnly = false, tab = "Score")
-    @Test fun driveDashboardEvents() = dashboard("01c-drive-events", gpsOnly = false, tab = "Events")
-    @Test fun driveDashboardChart() = dashboard("01d-drive-chart", gpsOnly = false, tab = "Chart")
 
     /** Typical 9–10" head unit: 1024×600. */
     @Test @Config(qualifiers = "w1024dp-h600dp-land-mdpi")
-    fun driveDashboard1024() = dashboard("01e-drive-1024x600", gpsOnly = false, tab = "Score")
+    fun driveDashboard1024() = dashboard("01e-drive-1024x600", gpsOnly = false)
 
     /** The tested head unit (Unisoc UMS512): no accelerometer, no gyroscope, no OBD2. 1280×720 @ 1.5 = 853×480 dp. */
     @Test @Config(qualifiers = "w853dp-h480dp-land-hdpi")
-    fun driveDashboardGpsOnlySmall() = dashboard("01f-drive-gps-only-853x480", gpsOnly = true, tab = "Score")
+    fun driveDashboardGpsOnlySmall() = dashboard("01f-drive-gps-only-853x480", gpsOnly = true)
 
     @Test @Config(qualifiers = "w1280dp-h3000dp-mdpi")
     fun report() {

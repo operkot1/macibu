@@ -2,7 +2,6 @@ package lv.macibu.telemetry.recording
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import lv.macibu.telemetry.core.live.LivePreview
 import lv.macibu.telemetry.core.live.LiveSnapshot
 import lv.macibu.telemetry.core.obd.ObdState
 import lv.macibu.telemetry.core.signal.CalibrationPhase
@@ -35,8 +34,6 @@ data class LiveState(
     val error: String? = null,
     /** Aggregates for the dashboard (peaks, history, route, data quality). */
     val live: LiveSnapshot = LiveSnapshot(),
-    /** Preliminary analysis of the lesson so far (same analyzer as the report), refreshed every ~15 s. */
-    val preview: LivePreview? = null,
     val studentName: String? = null,
     val instructorName: String? = null,
     val carPlate: String? = null,

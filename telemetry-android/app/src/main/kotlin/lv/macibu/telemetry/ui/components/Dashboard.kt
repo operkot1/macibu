@@ -4,19 +4,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +22,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,14 +50,6 @@ fun qualityColor(q: QualityLevel): Color = when (q) {
     QualityLevel.NONE -> C.Muted
 }
 
-fun qualityWord(q: QualityLevel): String = when (q) {
-    QualityLevel.GOOD -> "accurate"
-    QualityLevel.LIMITED -> "approximate"
-    QualityLevel.POOR -> "rough"
-    QualityLevel.NONE -> "no data"
-}
-
-/** Dashboard panel: graphite surface, no decoration. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, padding: Dp = 12.dp, content: @Composable () -> Unit) {
     Box(modifier.background(C.Surface, RoundedCornerShape(14.dp)).padding(padding)) { content() }
@@ -146,75 +132,4 @@ fun IntensityScale(label: String, value: Float?, peak: Float?, modifier: Modifie
             color = value?.let { intensityColor(it) } ?: C.Muted, modifier = Modifier.width(if (compact) 50.dp else 58.dp), maxLines = 1,
         )
     }
-}
-
-/** Real-time chart of longitudinal (green) and lateral (amber) acceleration over the recent history. */
-@Composable
-fun LiveAccelChart(history: List<GPoint>, windowMs: Long, modifier: Modifier = Modifier, range: Float = 6f) {
-    Canvas(modifier) {
-        drawRoundRect(C.Surface2, cornerRadius = CornerRadius(10f, 10f))
-        val midY = size.height / 2
-        fun y(v: Float) = midY - v.coerceIn(-range, range) / range * (size.height / 2 * 0.92f)
-        listOf(-4f, -2.5f, 2.5f, 4f).forEach { th ->
-            drawLine((if (abs(th) >= 4f) C.Danger else C.Warn).copy(alpha = 0.35f), Offset(0f, y(th)), Offset(size.width, y(th)), 2f)
-        }
-        drawLine(C.Line, Offset(0f, midY), Offset(size.width, midY), 2f)
-        if (history.size < 2) return@Canvas
-        val tEnd = history.last().tMs
-        fun x(t: Long) = size.width * (1f - (tEnd - t).toFloat() / windowMs)
-        fun line(color: Color, f: (GPoint) -> Float?) {
-            val path = Path()
-            var started = false
-            var prevT = 0L
-            for (g in history) {
-                val v = f(g)
-                if (v == null || (started && g.tMs - prevT > 1_500)) { started = false; if (v == null) continue }
-                if (!started) { path.moveTo(x(g.tMs), y(v)); started = true } else path.lineTo(x(g.tMs), y(v))
-                prevT = g.tMs
-            }
-            drawPath(path, color, style = Stroke(4f))
-        }
-        line(C.Warn) { it.lat }
-        line(C.Accent) { it.long }
-    }
-}
-
-/** Status line: coloured dot + label + value. */
-@Composable
-fun StatusRow(label: String, value: String, color: Color, valueSize: TextUnit = 18.sp, labelWidth: Dp = 0.dp) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(12.dp).background(color, CircleShape))
-        Text(label, color = C.Muted, fontSize = 15.sp, maxLines = 1, modifier = if (labelWidth > 0.dp) Modifier.width(labelWidth) else Modifier)
-        Text(value, color = C.Text, fontSize = valueSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** Score bar 0..100 for the training-quality block; null = "not enough data", never a made-up number. */
-@Composable
-fun ScoreBar(label: String, score: Int?, reason: String?, compact: Boolean) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, fontSize = if (compact) 15.sp else 17.sp, color = C.Text, modifier = Modifier.weight(1.3f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (score != null) {
-            Canvas(Modifier.weight(1f).height(if (compact) 12.dp else 14.dp)) {
-                val r = CornerRadius(size.height / 2, size.height / 2)
-                drawRoundRect(C.Surface2, cornerRadius = r)
-                drawRoundRect(C.score(score), Offset.Zero, Size(size.width * score / 100f, size.height), r)
-            }
-            Text("$score", fontSize = if (compact) 20.sp else 22.sp, fontFamily = Digits, fontWeight = FontWeight.Bold, color = C.score(score),
-                modifier = Modifier.width(44.dp), maxLines = 1)
-        } else {
-            Text(if (reason != null) "not enough data" else "—", fontSize = 15.sp, color = C.Muted, modifier = Modifier.weight(1f).padding(end = 4.dp), maxLines = 1)
-        }
-    }
-}
-
-/** Big touch tab for the dashboard's secondary panel. */
-@Composable
-fun DashTab(text: String, selected: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
-    Box(
-        modifier.height(if (compact) 42.dp else 48.dp).background(if (selected) C.Surface2 else C.Surface, RoundedCornerShape(10.dp))
-            .border(2.dp, if (selected) C.Accent else C.Line, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold, color = if (selected) C.Text else C.Muted, maxLines = 1) }
 }

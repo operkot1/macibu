@@ -72,8 +72,6 @@ class RecordingService : Service() {
     @Volatile private var satellites: Int? = null
     /** Owned by the pipeline thread. */
     private var live = LiveTelemetry()
-    private var previewJob: Job? = null
-    private var lastPreviewAt = 0L
 
     private val container get() = (application as TelemetryApp).container
 
@@ -150,7 +148,6 @@ class RecordingService : Service() {
         val obdAddress = container.settings.obdAddress
         // After a crash/restart the dashboard continues from what is already stored, not from zero.
         live = LiveTelemetry().apply { if (recoveredGapS != null) seed(container.lessons.storedSamples(l.id)) }
-        lastPreviewAt = 0L
         LiveBus.state.value = LiveState(
             status = RecStatus.RECORDING, lessonId = l.id, isDemo = l.isDemo, startedAtMs = l.startMs,
             obdConfigured = !l.isDemo && obdAddress != null, recoveredGapS = recoveredGapS,
@@ -254,7 +251,6 @@ class RecordingService : Service() {
         if (s.lat != null) lastFixT = s.tMs
         val st = LiveBus.state.value
         val snap = live.snapshot()
-        maybeRefreshPreview(s.tMs)
         LiveBus.state.value = st.copy(
             elapsedS = (s.tMs - st.startedAtMs) / 1000,
             distanceM = snap.distanceM,
@@ -277,26 +273,9 @@ class RecordingService : Service() {
 
     private var lastFixT: Long? = null
 
-    /**
-     * Preliminary analysis every [PREVIEW_MS] of lesson time, on a background thread with a copy of the
-     * samples, so the 5 Hz pipeline is never blocked. Same analyzer as the final report.
-     */
-    private fun maybeRefreshPreview(nowMs: Long) {
-        if (nowMs - lastPreviewAt < PREVIEW_MS || previewJob?.isActive == true) return
-        lastPreviewAt = nowMs
-        val copy = live.copySamples()
-        val lessonId = lesson?.id
-        previewJob = scope.launch {
-            val p = runCatching { LiveTelemetry.preview(copy, nowMs) }.getOrNull() ?: return@launch
-            val st = LiveBus.state.value
-            if (st.lessonId == lessonId && st.status == RecStatus.RECORDING) LiveBus.state.value = st.copy(preview = p)
-        }
-    }
-
     private suspend fun finish() {
         val l = lesson ?: run { stopSelfClean(); return }
         LiveBus.state.value = LiveBus.state.value.copy(status = RecStatus.FINISHING)
-        previewJob?.cancel()
         pipelineJob?.cancel()
         pipelineJob?.join()
         stopSources()
@@ -346,7 +325,6 @@ class RecordingService : Service() {
         private const val TICK_MS = 200L
         private const val FLUSH_MS = 1_000L
         private const val RESUME_WINDOW_MS = 30 * 60 * 1000L
-        private const val PREVIEW_MS = 15_000L
 
         fun start(ctx: Context, studentId: String, instructorId: String, carId: String?, demo: Boolean) =
             ContextCompat.startForegroundService(ctx, Intent(ctx, RecordingService::class.java).setAction(ACTION_START)
