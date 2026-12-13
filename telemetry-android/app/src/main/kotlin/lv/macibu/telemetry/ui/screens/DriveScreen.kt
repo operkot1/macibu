@@ -104,7 +104,7 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
         val compact = maxHeight < 560.dp || maxWidth < 1100.dp
         val gap = if (compact) 8.dp else 10.dp
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            // LEFT: speed, limit, average, maximum.
+            // LEFT: current speed only. Average/max/rpm were removed: extra numbers distract the student.
             Column(Modifier.weight(0.27f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 Panel(Modifier.fillMaxWidth().weight(1f)) {
                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
@@ -113,22 +113,6 @@ fun DriveScreen(@Suppress("UNUSED_PARAMETER") container: AppContainer?, showMap:
                         // not prompts on the screen. The limit is an instructor setting (bottom right).
                         BigValue(s.speedKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 120.sp else 150.sp)
                         Caption("km/h", size = if (compact) 18.sp else 22.sp)
-                    }
-                }
-                Panel(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("avg")
-                            BigValue(s.live.avgMovingKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("max")
-                            BigValue(s.live.maxKmh?.let { "%.0f".format(it) } ?: "—", if (compact) 28.sp else 34.sp)
-                        }
-                        if (s.rpm != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("rpm")
-                            BigValue("${s.rpm}", if (compact) 28.sp else 34.sp)
-                        }
                     }
                 }
             }
