@@ -116,6 +116,8 @@ docker compose up -d    # PostgreSQL 16 + API на 127.0.0.1:8080
 | `:app:lintDebug` | 0 ошибок (включая NewApi для minSdk 24) |
 | `assembleDebug`, `assembleRelease` | собираются |
 
+Всё перечисленное автоматически запускается в GitHub Actions (`.github/workflows/android.yml`) при каждом PR и push в `main`, затрагивающем `telemetry-android/`; сервер тестируется на сервисном контейнере PostgreSQL 16. Debug-APK и снимки экранов сохраняются как артефакты сборки.
+
 ## Перед вводом в эксплуатацию
 
 * Пилот на 2–3 моделях магнитол: проверить частоту и штампы времени датчиков (бывают HAL с другими
