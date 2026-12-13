@@ -1,6 +1,7 @@
 package lv.macibu.telemetry
 
 import android.graphics.Bitmap
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -53,7 +54,8 @@ class InstructorToolsTest : DesignScreensBase() {
     @Test fun studentsTabAddsWalkIn() {
         shot("instructor-students") { SignedInHome(c, rememberNavController(), onLogout = {}, initialTab = "students") }
         compose.onNodeWithText("Add student").performClick()
-        compose.onNodeWithText("Full name").performTextInput("Walk In")
+        compose.onNodeWithText("First name").performTextInput("Walk")
+        compose.onNodeWithText("Last name").performTextInput("In")
         compose.waitForIdle()
         dialogShot("instructor-add-student")
         compose.onNodeWithText("Save").performClick()
@@ -61,6 +63,29 @@ class InstructorToolsTest : DesignScreensBase() {
         compose.waitUntil(15_000) { compose.mainClock.advanceTimeBy(100); walkIn() != null }
         val w = assertNotNull(walkIn())
         assertEquals(runBlocking { db.users().byLogin("ivan")!!.id }, w.instructorId)
+    }
+
+    /** The user's flow: new student from the "New lesson" screen, selected at once, visible in the admin's list of all students. */
+    @Test fun newStudentFromStartScreenIsSelectedAndInSchoolList() {
+        shot("instructor-start-new-student") { SignedInHome(c, rememberNavController(), onLogout = {}) }
+        compose.onNodeWithText("New student").performClick()
+        compose.onNodeWithText("First name").performTextInput("Kristaps")
+        compose.onNodeWithText("Last name").performTextInput("Zariņš")
+        compose.waitForIdle()
+        dialogShot("instructor-new-student-dialog")
+        compose.onNodeWithText("Save").performClick()
+        // Selected for the lesson at once: "Start lesson" is ready for the new student.
+        compose.waitUntil(15_000) { compose.mainClock.advanceTimeBy(100); compose.onAllNodesWithText("Ready: Kristaps Zariņš").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Start lesson").assertIsEnabled()
+        compose.mainClock.advanceTimeBy(500); compose.waitForIdle()
+        val root = compose.activity.window.decorView
+        Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(android.graphics.Canvas(it)) }
+            .let { b -> File("build/screenshots/design-instructor-new-student-selected.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        // In the school's list of all students (what the administrator sees), assigned to the instructor.
+        val ivan = runBlocking { db.users().byLogin("ivan")!! }
+        asRole("admin", "admin1234")
+        val all = runBlocking { c.users.observeRole(lv.macibu.telemetry.core.auth.Role.STUDENT).first() }
+        assertEquals(ivan.id, all.single { it.displayName == "Kristaps Zariņš" }.instructorId)
     }
 
     @Test @Config(qualifiers = "w853dp-h480dp-land-hdpi")
@@ -77,6 +102,7 @@ class InstructorToolsTest : DesignScreensBase() {
         val name = runBlocking { db.users().byId(before)!!.displayName }
         compose.onNodeWithText(name, substring = true).performClick()
         waitText("Change student")
+        compose.waitUntil(15_000) { compose.mainClock.advanceTimeBy(100); compose.onAllNodesWithText(target.displayName).fetchSemanticsNodes().isNotEmpty() }
         dialogShot("change-student")
         compose.onNodeWithText(target.displayName).performClick()
         compose.waitUntil(15_000) { compose.mainClock.advanceTimeBy(100); runBlocking { db.lessons().byId(id)!!.studentId } == target.id }

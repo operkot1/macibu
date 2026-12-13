@@ -142,13 +142,13 @@ fun InstructorStartTab(container: AppContainer, nav: NavController) {
     val studentPanel: @Composable (Modifier) -> Unit = { mod ->
         Card(mod, padding = 16.dp) {
             SectionHeader("Student", subtitle = "${students.size} assigned to you") {
-                SecondaryButton("Add", icon = Icons.Outlined.PersonAdd) { adding = true }
+                SecondaryButton("New student", icon = Icons.Outlined.PersonAdd, tint = C.Accent) { adding = true }
             }
             if (students.size > 5) {
                 SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
             if (students.isEmpty()) {
-                EmptyState(Icons.Outlined.Groups, "No students yet", "Tap \"Add\" to enter a student yourself, or ask the administrator.")
+                EmptyState(Icons.Outlined.Groups, "No students yet", "Tap \"New student\" to add one yourself — no administrator needed.")
             } else {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shown.forEach { s ->

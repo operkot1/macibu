@@ -5450,4 +5450,8 @@ STUDENT и закреплён за этим инструктором; логин
 копия урока не удаляется (удалений в синхронизации пока нет). Тесты: `AuthAndProgressTest`,
 `RepositoryIntegrationTest.instructorAddsWalkInStudentAndMovesWrongLesson`,
 `PullSyncTest.instructorMovesOwnLessonToOwnNewStudentOnly` (InMemory + Postgres), `InstructorToolsTest` (UI).
+Уточнение после отзыва: в форме отдельные поля «First name» и «Last name» (оба обязательны), кнопка
+«New student» прямо на экране нового урока; новый курсант сразу выбран — можно жать «Start lesson»;
+он в общем списке всех курсантов школы (у администратора). UI-тест
+`newStudentFromStartScreenIsSelectedAndInSchoolList`.
 DoD: `android` CI зелёный.

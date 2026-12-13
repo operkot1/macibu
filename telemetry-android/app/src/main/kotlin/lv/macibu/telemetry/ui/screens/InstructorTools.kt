@@ -59,7 +59,9 @@ import lv.macibu.telemetry.ui.theme.C
  */
 @Composable
 fun StudentEditorDialog(container: AppContainer, student: UserEntity?, onSaved: (String) -> Unit, onClose: () -> Unit) {
-    var name by remember { mutableStateOf(student?.displayName ?: "") }
+    // Stored as one display name "First Last"; split on the first space for editing.
+    var first by remember { mutableStateOf(student?.displayName?.substringBefore(' ') ?: "") }
+    var last by remember { mutableStateOf(student?.displayName?.substringAfter(' ', "") ?: "") }
     var phone by remember { mutableStateOf(student?.phone ?: "") }
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -68,20 +70,23 @@ fun StudentEditorDialog(container: AppContainer, student: UserEntity?, onSaved: 
     val scope = rememberCoroutineScope()
     EditorDialog(
         title = if (student == null) "New student" else "Edit student",
-        subtitle = if (student == null) "Assigned to you. Only the name is required." else "Login: ${student.login}",
+        subtitle = if (student == null) "Added to the school's student list and assigned to you. You can start the lesson right away." else "Login: ${student.login}",
         error = error, saveLabel = "Save",
         onSave = {
             if (saving) return@EditorDialog
             saving = true
             scope.launch {
-                val r = runCatching { container.users.saveOwnStudent(student?.id, name, phone, login, password) }.getOrElse { Result.failure(it) }
+                val name = listOf(first.trim(), last.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                val r = if (first.isBlank() || last.isBlank()) Result.failure(IllegalArgumentException("Enter first and last name"))
+                    else runCatching { container.users.saveOwnStudent(student?.id, name, phone, login, password) }.getOrElse { Result.failure(it) }
                 saving = false
                 r.onSuccess { id -> container.requestSync(); onSaved(id) }.onFailure { error = it.message ?: "Could not save" }
             }
         },
         onClose = onClose,
     ) {
-        FieldPair({ m -> Field(name, "Full name", { name = it; error = null }, modifier = m) }, { m -> Field(phone, "Phone (optional)", { phone = it }, modifier = m) })
+        FieldPair({ m -> Field(first, "First name", { first = it; error = null }, modifier = m) }, { m -> Field(last, "Last name", { last = it; error = null }, modifier = m) })
+        Field(phone, "Phone (optional)", { phone = it })
         Text(
             if (student == null) "Sign-in on this unit (optional): leave empty if the student only drives. A login is generated automatically."
             else "Change sign-in on this unit (optional): leave empty to keep the current login and password.",
@@ -151,8 +156,8 @@ private val guide = listOf(
     GuideSection(
         Icons.Outlined.PersonAdd, "A student who is not in the list",
         listOf(
-            "No administrator at hand? Add the student yourself: \"Add\" next to the student list, or the \"Students\" tab.",
-            "Only the name is required. The student is assigned to you and appears for the administrator after sync.",
+            "No administrator needed: tap \"New student\" on the \"New lesson\" screen (or \"Add student\" in \"Students\"), enter first and last name.",
+            "The new student is selected at once — tap \"Start lesson\". They are assigned to you and appear in the school's list of all students.",
             "Login and password are optional: set them only if the student should sign in on this unit to see their lessons.",
         ),
     ),
