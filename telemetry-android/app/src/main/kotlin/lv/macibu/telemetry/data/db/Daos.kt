@@ -103,4 +103,5 @@ interface CalibrationDao {
     @Query("SELECT * FROM calibrations WHERE carKey = :key") suspend fun get(key: String): CalibrationEntity?
     @Upsert suspend fun put(c: CalibrationEntity)
     @Query("DELETE FROM calibrations WHERE carKey = :key") suspend fun delete(key: String)
+    @Query("DELETE FROM calibrations") suspend fun clear()
 }

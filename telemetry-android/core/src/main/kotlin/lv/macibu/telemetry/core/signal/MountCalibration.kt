@@ -101,8 +101,7 @@ class GravityCalibrator(
 }
 
 /**
- * Estimates the forward axis by least-squares regression of horizontal accelerometer components
- * against reference longitudinal acceleration (derivative of GPS/OBD speed).
+ * Estimates the forward axis as the direction in which horizontal accelerometer readings follow the reference longitudinal acceleration (derivative of GPS/OBD speed).
  */
 class ForwardAxisEstimator(
     private val gravityDevice: Vec3,
@@ -139,14 +138,15 @@ class ForwardAxisEstimator(
 
     fun result(): Result? {
         if (count < minSamples) return null
-        val det = s11 * s22 - s12 * s12
-        if (abs(det) < 1e-9) return null
-        val w1 = (s22 * s1y - s12 * s2y) / det
-        val w2 = (s11 * s2y - s12 * s1y) / det
-        val sse = syy - 2 * (w1 * s1y + w2 * s2y) + (w1 * w1 * s11 + 2 * w1 * w2 * s12 + w2 * w2 * s22)
-        val r2 = if (syy > 0) 1 - sse / syy else 0.0
+        // The axis is the direction in which the readings follow the reference: Σ h·a. Solving "a from h" instead
+        // looks equivalent but is not: on a straight road every reading lies on one line, the sideways weight is then
+        // decided by noise alone, and the result can be 40° off with a perfect fit.
+        val norm2 = s1y * s1y + s2y * s2y
+        val energy = syy * (s11 + s22)
+        if (norm2 < 1e-12 || energy < 1e-12) return null
+        val r2 = norm2 / energy
         if (r2 < minR2) return null
-        val f = (e1 * w1 + e2 * w2).normalized()
+        val f = (e1 * s1y + e2 * s2y).normalized()
         return Result(f, r2)
     }
 }

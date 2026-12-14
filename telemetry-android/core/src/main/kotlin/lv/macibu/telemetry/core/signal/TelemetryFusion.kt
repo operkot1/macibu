@@ -29,6 +29,14 @@ data class FusionConfig(
     val stationarySpeedMps: Float = 0.3f,
     val accelTauS: Double = 0.15,
     val yawTauS: Double = 0.15,
+    /** At a stop, gravity further than this from the stored one means the device lies differently (8° ≈ a 14 % slope). */
+    val mountTiltChangeDeg: Double = 8.0,
+    /** The device was picked up or turned over: it tipped by this much within about a second. No car pitches or rolls like that. */
+    val handledTiltRad: Double = 0.35,
+    /** …or spun around the vertical faster than any car turns. */
+    val handledYawRateRadS: Double = 2.0,
+    /** A freshly learned forward axis further than this from the stored one replaces it (the device was turned while lying flat). */
+    val forwardChangeDeg: Double = 25.0,
 )
 
 /**
@@ -49,6 +57,22 @@ class TelemetryFusion(
         private set
 
     private val gravityCal = GravityCalibrator()
+    /** Measures gravity again at every stop, to notice a device that now lies differently (tablet in a glovebox, remounted unit). */
+    private val gravityCheck = GravityCalibrator()
+    /** Learns the forward axis again and again while driving, to notice a device turned around the vertical. */
+    private var forwardCheck: ForwardAxisEstimator? =
+        initialCalibration?.takeIf { it.hasForward }?.let { ForwardAxisEstimator(it.gravityDevice) }
+    private var tiltLeak = Vec3.ZERO
+    /**
+     * A calibration remembered from an earlier lesson is only a guess until gravity has been seen where it says:
+     * the device may lie differently today. Lessons start standing still, so this normally takes two seconds.
+     */
+    private var confirmed = initialCalibration == null
+    private var lastGyroT: Long? = null
+
+    /** How many times during this recording the stored calibration was thrown away because the device had moved. */
+    var mountChanges = 0
+        private set
     private var manualGravityRequested = false
     private var forwardEstimator: ForwardAxisEstimator? =
         initialCalibration?.takeIf { !it.hasForward }?.let { ForwardAxisEstimator(it.gravityDevice) }
@@ -62,6 +86,8 @@ class TelemetryFusion(
     // Accumulator between GPS fixes, for forward axis regression.
     private var accSinceFixSum = Vec3.ZERO
     private var accSinceFixN = 0
+    private var gyroSinceFixSum = Vec3.ZERO
+    private var gyroSinceFixN = 0
 
     private var lastFix: GpsFix? = null
     private var prevFixForDerivative: GpsFix? = null
@@ -89,6 +115,8 @@ class TelemetryFusion(
             !hasAccelerometer -> CalibrationPhase.NO_ACCELEROMETER
             calibration == null && gravityCal.durationMs > 0 -> CalibrationPhase.MEASURING_GRAVITY
             calibration == null -> CalibrationPhase.WAITING_FOR_STOP
+            !confirmed && gravityCheck.durationMs > 0 -> CalibrationPhase.MEASURING_GRAVITY
+            !confirmed -> CalibrationPhase.WAITING_FOR_STOP
             calibration?.hasForward == false -> CalibrationPhase.LEARNING_FORWARD
             else -> CalibrationPhase.COMPLETE
         }
@@ -111,7 +139,11 @@ class TelemetryFusion(
     fun resetCalibration() {
         calibration = null
         forwardEstimator = null
+        forwardCheck = null
         gravityCal.reset()
+        gravityCheck.reset()
+        tiltLeak = Vec3.ZERO
+        confirmed = true
     }
 
     fun onImu(r: ImuReading) {
@@ -124,6 +156,8 @@ class TelemetryFusion(
             }
             ImuType.GYROSCOPE -> {
                 gyroSum += v; gyroN++
+                gyroSinceFixSum += v; gyroSinceFixN++
+                detectHandling(r.tMs, v)
             }
         }
     }
@@ -145,10 +179,46 @@ class TelemetryFusion(
         return s != null && s <= config.stationarySpeedMps
     }
 
-    private fun handleGravityCalibration(tMs: Long, acc: Vec3) {
-        if (calibration != null) {
-            return
+    /**
+     * A device that is not bolted to the car (a tablet in the glovebox or in a holder) gets picked up and put back.
+     * The gyroscope sees that at once: the calibration is dropped and measured again at the next quiet moment, and
+     * until then accelerations come from speed instead of from a device whose axes are no longer known.
+     */
+    private fun detectHandling(tMs: Long, gyro: Vec3) {
+        val cal = calibration
+        val prevT = lastGyroT
+        lastGyroT = tMs
+        if (cal == null || prevT == null) return
+        val dt = (tMs - prevT) / 1000.0
+        if (dt <= 0 || dt > 0.5) { tiltLeak = Vec3.ZERO; return }
+        val yaw = cal.vertical(gyro)
+        // Leaky integral (≈1 s memory) of the rotation that is NOT around the vertical: vibration cancels out, a real tip adds up.
+        tiltLeak = tiltLeak * (1 - dt).coerceAtLeast(0.0) + cal.horizontal(gyro) * dt
+        if (tiltLeak.norm > config.handledTiltRad || abs(yaw) > config.handledYawRateRadS) {
+            mountChanges++
+            resetCalibration()
         }
+    }
+
+    /** At every stop: is gravity still where the calibration says? If not, the device lies differently now. */
+    private fun checkGravityAtStop(tMs: Long, acc: Vec3, cal: MountCalibration) {
+        if (!isStationary(tMs)) { if (gravityCheck.durationMs > 0) gravityCheck.reset(); return }
+        gravityCheck.add(tMs, acc)
+        if (gravityCheck.isTooNoisy()) { gravityCheck.reset(); return }
+        val g = gravityCheck.result() ?: return
+        gravityCheck.reset()
+        confirmed = true
+        if (cal.tiltChangeDeg(g) <= config.mountTiltChangeDeg) return
+        mountChanges++
+        val c = MountCalibration(gravityDevice = g, createdAtMs = tMs)
+        calibration = c
+        forwardEstimator = ForwardAxisEstimator(g)
+        forwardCheck = null
+        onCalibrationChanged(c)
+    }
+
+    private fun handleGravityCalibration(tMs: Long, acc: Vec3) {
+        calibration?.let { checkGravityAtStop(tMs, acc, it); return }
         if (manualGravityRequested || isStationary(tMs)) {
             gravityCal.add(tMs, acc)
             if (gravityCal.isTooNoisy()) gravityCal.reset()
@@ -178,10 +248,11 @@ class TelemetryFusion(
                 val a = (fix.speedMps - prev.speedMps) / dt
                 refLongAcc = a
                 refLongAccT = fix.tMs
-                feedForwardEstimator(a)
+                if (!turningBetween(prev, fix, dt)) feedForwardEstimator(a)
             }
         }
         accSinceFixSum = Vec3.ZERO; accSinceFixN = 0
+        gyroSinceFixSum = Vec3.ZERO; gyroSinceFixN = 0
         prevFixForDerivative = fix
 
         val pb = prevBearingFix
@@ -200,18 +271,54 @@ class TelemetryFusion(
         lastFix = fix
     }
 
+    /**
+     * Braking into a bend or pulling away around a corner mixes sideways force into the readings, and thirty such
+     * seconds give a confident but skewed "forward". Only straight-line seconds teach the axis.
+     */
+    private fun turningBetween(prev: GpsFix, fix: GpsFix, dtS: Double): Boolean {
+        val v = ((prev.speedMps ?: 0f) + (fix.speedMps ?: 0f)) / 2.0
+        val cal = calibration
+        val yawRate = if (hasGyroscope && cal != null && gyroSinceFixN > 0) {
+            cal.vertical(gyroSinceFixSum / gyroSinceFixN.toDouble()) - gyroBiasValue
+        } else if (prev.bearingDeg != null && fix.bearingDeg != null && v > MIN_BEARING_SPEED) {
+            Math.toRadians(Geo.angleDiffDeg(prev.bearingDeg.toDouble(), fix.bearingDeg.toDouble())) / dtS
+        } else return false
+        return abs(v * yawRate) > MAX_LATERAL_WHILE_LEARNING
+    }
+
     private fun feedForwardEstimator(refAcc: Double) {
-        val est = forwardEstimator ?: return
         val cal = calibration ?: return
-        if (cal.hasForward || accSinceFixN < 5) return
+        if (accSinceFixN < 5) return
         val meanLinear = accSinceFixSum / accSinceFixN.toDouble()
+        if (cal.hasForward) { verifyForward(cal, cal.horizontal(meanLinear), refAcc); return }
+        val est = forwardEstimator ?: return
         est.add(cal.horizontal(meanLinear), refAcc)
         est.result()?.let { r ->
             val c = cal.copy(forwardDevice = r.forwardDevice, forwardQualityR2 = r.r2)
             calibration = c
             forwardEstimator = null
+            forwardCheck = ForwardAxisEstimator(c.gravityDevice)
             onCalibrationChanged(c)
         }
+    }
+
+    /** A device lying flat can be turned without gravity changing; only the forward axis learned anew shows it. */
+    private fun verifyForward(cal: MountCalibration, horizontalAcc: Vec3, refAcc: Double) {
+        val check = forwardCheck ?: ForwardAxisEstimator(cal.gravityDevice).also { forwardCheck = it }
+        check.add(horizontalAcc, refAcc)
+        val r = check.result() ?: run {
+            // Plenty of data and still no clear direction: start over instead of dragging old minutes along.
+            if (check.count >= 120) forwardCheck = ForwardAxisEstimator(cal.gravityDevice)
+            return
+        }
+        forwardCheck = ForwardAxisEstimator(cal.gravityDevice)
+        val stored = cal.forwardDevice ?: return
+        val angle = Math.toDegrees(kotlin.math.acos((stored dot r.forwardDevice).coerceIn(-1.0, 1.0)))
+        if (angle <= config.forwardChangeDeg) return
+        mountChanges++
+        val c = cal.copy(forwardDevice = r.forwardDevice, forwardQualityR2 = r.r2, createdAtMs = lastFix?.tMs ?: cal.createdAtMs)
+        calibration = c
+        onCalibrationChanged(c)
     }
 
     fun onObd(o: ObdReading) {
@@ -252,7 +359,7 @@ class TelemetryFusion(
         // Longitudinal acceleration.
         var longAcc: Double? = null
         var accelSource = AccelSource.NONE
-        val vehicleAcc = if (cal?.hasForward == true && accMean != null) cal.toVehicle(cal.linear(accMean)) else null
+        val vehicleAcc = if (confirmed && cal?.hasForward == true && accMean != null) cal.toVehicle(cal.linear(accMean)) else null
         if (vehicleAcc != null) {
             longAcc = longLp.update(nowMs, vehicleAcc.x)
             accelSource = AccelSource.IMU_CALIBRATED
@@ -300,3 +407,6 @@ class TelemetryFusion(
 
 /** GPS bearing below this speed (m/s, ≈11 km/h) is not used for turn rates. */
 private const val MIN_BEARING_SPEED = 3f
+
+/** Seconds with more sideways acceleration than this (m/s²) are not used to learn the forward axis. */
+private const val MAX_LATERAL_WHILE_LEARNING = 0.5

@@ -118,9 +118,9 @@ fun SettingsScreen(container: AppContainer, onBack: (() -> Unit)?, onLogout: () 
             InfoLine("Gyroscope", caps.gyroscope?.let { g -> g + (caps.gyroMaxHz?.let { ", up to $it Hz" } ?: "") }, null)
             InfoLine("GPS", if (caps.gpsProvider) "yes" else null, null)
             InfoLine("Bluetooth", if (caps.bluetooth) "yes" else null, null)
-            Hint("Calibration runs automatically at the first stop in each car and is saved. If the head unit was remounted, reset it.")
+            Hint("Calibration runs automatically and is checked again at every stop: a device that was moved or lies differently is noticed and recalibrated. A tablet must lie firmly; one that slides gives false events.")
             SecondaryButton("Reset calibration for all cars") {
-                scope.launch { container.db.calibrations().run { delete("default") }; message = "Calibration will run again during the next lesson" }
+                scope.launch { container.db.calibrations().clear(); message = "Calibration will run again during the next lesson" }
             }
         }
     }
